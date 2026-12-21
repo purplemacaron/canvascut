@@ -1,0 +1,1066 @@
+import { create } from 'zustand';
+import { BRUSH_PRESETS, getBrushPreset } from '../data/brushPresets';
+import { DEFAULT_PALETTES, type PaletteCollection } from '../data/colorPalettes';
+import { buildShowcaseDocument } from '../data/showcaseTemplate';
+import { BrushEngine } from '../engine/BrushEngine';
+import { BufferManager } from '../engine/BufferManager';
+import { createComicLayoutPreset } from '../engine/ComicEngine';
+import { Compositor } from '../engine/Compositor';
+import { HistoryManager, TimelapseRecorder } from '../engine/HistoryManager';
+import { LiquifyEngine } from '../engine/LiquifyEngine';
+import { SelectionEngine } from '../engine/SelectionEngine';
+import { alignObjects, autoLayoutObjects, distributeObjects, performBooleanOp } from '../engine/VectorEngine';
+import { serializeDocument } from '../storage/exporters';
+import { loadProjectFromDB, saveProjectToDB } from '../storage/projectDB';
+import {
+  createDefaultAnimation,
+  createDefaultRulers,
+  createLayer,
+  uid,
+  type AdjustmentData,
+  type BlendMode,
+  type BubbleStyle,
+  type CanvasCutDocument,
+  type Layer,
+  type LayerType,
+  type SerializedCanvasCutFile,
+  type SpeechBubble,
+  type VectorObject,
+} from '../types/document';
+import type {
+  ActiveModal,
+  BrushSettings,
+  Lang,
+  LiquifyMode,
+  RightPanelTab,
+  ShapeCreationKind,
+  SmartGuide,
+  StudioPreset,
+  ThemeMode,
+  ToolId,
+  UIMode,
+  ViewportState,
+} from '../types/tools';
+
+// Singleton headless engine instances so canvas rendering never blocks React state
+export const engine = {
+  buffers: new BufferManager(),
+  compositor: null as unknown as Compositor,
+  brush: new BrushEngine(),
+  liquify: new LiquifyEngine(),
+  selection: new SelectionEngine(1600, 1200),
+  history: new HistoryManager(),
+  timelapse: new TimelapseRecorder(),
+};
+engine.compositor = new Compositor(engine.buffers);
+
+function createBlankDocument(
+  name = '무제 작품',
+  width = 1600,
+  height = 1200,
+  dpi = 300,
+  backgroundColor = '#ffffff'
+): CanvasCutDocument {
+  engine.buffers.setDimensions(width, height);
+  engine.buffers.clearAll();
+  engine.selection.resize(width, height);
+  engine.history.clear();
+  engine.timelapse.clear();
+
+  const sketch = createLayer('raster', '스케치');
+  const ink = createLayer('raster', '선화 / 브러시');
+  engine.buffers.getOrCreate(sketch.id, width, height);
+  engine.buffers.getOrCreate(ink.id, width, height);
+
+  return {
+    id: uid('doc'),
+    name,
+    width,
+    height,
+    dpi,
+    backgroundColor,
+    cmykProof: false,
+    layers: [sketch, ink],
+    rulers: createDefaultRulers(width, height),
+    animation: createDefaultAnimation(),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+}
+
+export interface StudioState {
+  doc: CanvasCutDocument;
+  activeLayerId: string;
+  editingMaskLayerId: string | null;
+  renderVersion: number;
+  historyVersion: number;
+
+  // Tool & Brush
+  activeTool: ToolId;
+  brushPresetId: string;
+  brushSettings: BrushSettings;
+  liquifyMode: LiquifyMode;
+  liquifyStrength: number;
+  shapeKind: ShapeCreationKind;
+  bubbleStyle: BubbleStyle;
+  fillTolerance: number;
+  fillExpand: number;
+  fillSampleAll: boolean;
+  comicGutter: number;
+
+  // Color
+  primaryColor: string;
+  secondaryColor: string;
+  transparentColor: boolean;
+  palettes: PaletteCollection[];
+  activePaletteId: string;
+
+  // Vector / Bubble Selection
+  selectedObjectIds: string[];
+  selectedBubbleId: string | null;
+  smartGuides: SmartGuide[];
+
+  // Viewport
+  viewport: ViewportState;
+  fitTrigger: number;
+
+  // UI Chrome
+  uiMode: UIMode;
+  studioPreset: StudioPreset;
+  theme: ThemeMode;
+  lang: Lang;
+  activeRightTab: RightPanelTab;
+  showTimeline: boolean;
+  showRadialMenu: boolean;
+  radialPos: { x: number; y: number };
+  showCommandPalette: boolean;
+  activeModal: ActiveModal;
+  simplePopover: null | 'color' | 'brush' | 'layers';
+  saveStatus: 'saved' | 'saving' | 'dirty';
+  isPlayingAnimation: boolean;
+  hasDrawn: boolean;
+  dismissedQuickStart: boolean;
+
+  // Inline text editing
+  editingTextLayerId: string | null;
+  editingBubbleRef: { layerId: string; bubbleId: string } | null;
+
+  // Core Actions
+  bumpRender: () => void;
+  setActiveTool: (tool: ToolId) => void;
+  selectBrushPreset: (presetId: string) => void;
+  updateBrushSettings: (patch: Partial<BrushSettings>) => void;
+  setLiquifyMode: (mode: LiquifyMode) => void;
+  setLiquifyStrength: (s: number) => void;
+  setShapeKind: (kind: ShapeCreationKind) => void;
+  setBubbleStyle: (style: BubbleStyle) => void;
+  setFillOptions: (patch: Partial<{ fillTolerance: number; fillExpand: number; fillSampleAll: boolean }>) => void;
+  setComicGutter: (gutter: number) => void;
+
+  setPrimaryColor: (hex: string) => void;
+  setSecondaryColor: (hex: string) => void;
+  swapColors: () => void;
+  toggleTransparentColor: () => void;
+  addSwatchToPalette: (hex: string) => void;
+  setActivePaletteId: (id: string) => void;
+
+  setViewport: (patch: Partial<ViewportState>) => void;
+  requestFitView: () => void;
+  setUIMode: (mode: UIMode) => void;
+  applyStudioPreset: (preset: StudioPreset) => void;
+  toggleTheme: () => void;
+  toggleLang: () => void;
+  setActiveRightTab: (tab: RightPanelTab) => void;
+  setShowTimeline: (show: boolean) => void;
+  openRadialMenu: (x: number, y: number) => void;
+  closeRadialMenu: () => void;
+  setShowCommandPalette: (show: boolean) => void;
+  setActiveModal: (modal: ActiveModal) => void;
+  setSimplePopover: (pop: null | 'color' | 'brush' | 'layers') => void;
+  setHasDrawn: (v: boolean) => void;
+  dismissQuickStart: () => void;
+  setEditingTextLayer: (id: string | null) => void;
+  setEditingBubbleRef: (ref: { layerId: string; bubbleId: string } | null) => void;
+  setSmartGuides: (guides: SmartGuide[]) => void;
+
+  // Document & Layer Actions
+  renameDocument: (name: string) => void;
+  setBackgroundColor: (color: string) => void;
+  toggleCMYKProof: () => void;
+  updateRulers: (patch: (r: CanvasCutDocument['rulers']) => CanvasCutDocument['rulers']) => void;
+  updateDoc: (updater: (doc: CanvasCutDocument) => CanvasCutDocument, pushHistoryLabel?: string) => void;
+  pushRasterHistory: (label: string, bufferKey: string, rect: { x: number; y: number; w: number; h: number }, before: ImageData, after: ImageData) => void;
+  undo: () => void;
+  redo: () => void;
+  captureTimelapse: (force?: boolean) => void;
+
+  selectLayer: (id: string) => void;
+  toggleEditingMask: (id: string) => void;
+  addLayer: (type: LayerType, name?: string, extra?: Partial<Layer>) => Layer;
+  deleteLayer: (id: string) => void;
+  duplicateLayer: (id: string) => void;
+  mergeLayerDown: (id: string) => void;
+  clearActiveLayer: () => void;
+  reorderLayer: (fromId: string, toId: string) => void;
+  updateLayer: (id: string, patch: Partial<Layer>, historyLabel?: string) => void;
+  addAdjustmentLayer: (adj: AdjustmentData, name: string) => void;
+
+  // Vector helpers
+  setSelectedObjectIds: (ids: string[]) => void;
+  addVectorObject: (obj: VectorObject) => void;
+  updateVectorObject: (id: string, patch: Partial<VectorObject>, recordHistory?: boolean) => void;
+  deleteSelectedObjects: () => void;
+  alignSelectedObjects: (mode: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom') => void;
+  distributeSelectedObjects: (axis: 'x' | 'y') => void;
+  autoLayoutSelectedObjects: (dir: 'row' | 'column', gap?: number) => void;
+  booleanSelectedObjects: (op: 'union' | 'subtract' | 'intersect' | 'exclude') => void;
+
+  // Comic helpers
+  applyComicLayout: (preset: '4koma' | 'manga5' | 'action' | 'webtoon') => void;
+  setSelectedBubbleId: (id: string | null) => void;
+  updateSpeechBubble: (layerId: string, bubbleId: string, patch: Partial<SpeechBubble>) => void;
+
+  // Animation helpers
+  setCurrentFrame: (frame: number) => void;
+  setAnimationFps: (fps: number) => void;
+  toggleAnimationPlay: () => void;
+  toggleLoop: () => void;
+  toggleOnionSkin: () => void;
+  addAnimationFrame: () => void;
+  duplicateAnimationFrame: () => void;
+  deleteAnimationFrame: () => void;
+  toggleLayerAnimated: (id: string) => void;
+
+  // Project lifecycle
+  newProject: (name: string, width: number, height: number, dpi: number, bg: string) => void;
+  loadShowcase: () => void;
+  loadSerializedProject: (payload: SerializedCanvasCutFile) => Promise<void>;
+  loadProjectById: (id: string) => Promise<void>;
+  replaceDocument: (doc: CanvasCutDocument) => void;
+  persistNow: () => Promise<void>;
+}
+
+const initialDoc = createBlankDocument('무제 일러스트', 1600, 1200, 300, '#ffffff');
+const initialActiveId = initialDoc.layers[initialDoc.layers.length - 1].id;
+
+let autosaveTimer: number | null = null;
+function scheduleAutosave(getState: () => StudioState): void {
+  if (autosaveTimer !== null) window.clearTimeout(autosaveTimer);
+  autosaveTimer = window.setTimeout(() => {
+    void getState().persistNow();
+  }, 1500);
+}
+
+export const useStudioStore = create<StudioState>((set, get) => ({
+  doc: initialDoc,
+  activeLayerId: initialActiveId,
+  editingMaskLayerId: null,
+  renderVersion: 0,
+  historyVersion: 0,
+
+  activeTool: 'brush',
+  brushPresetId: 'g-pen',
+  brushSettings: { ...getBrushPreset('g-pen').settings },
+  liquifyMode: 'push',
+  liquifyStrength: 0.45,
+  shapeKind: 'rect',
+  bubbleStyle: 'oval',
+  fillTolerance: 28,
+  fillExpand: 1,
+  fillSampleAll: true,
+  comicGutter: 20,
+
+  primaryColor: '#1a1f29',
+  secondaryColor: '#2f80ed',
+  transparentColor: false,
+  palettes: DEFAULT_PALETTES,
+  activePaletteId: DEFAULT_PALETTES[0].id,
+
+  selectedObjectIds: [],
+  selectedBubbleId: null,
+  smartGuides: [],
+
+  viewport: { panX: 0, panY: 0, zoom: 0.65, rotation: 0, flipH: false, flipV: false },
+  fitTrigger: 1,
+
+  uiMode: 'studio',
+  studioPreset: 'illustration',
+  theme: 'dark',
+  lang: 'ko',
+  activeRightTab: 'layers',
+  showTimeline: false,
+  showRadialMenu: false,
+  radialPos: { x: 400, y: 300 },
+  showCommandPalette: false,
+  activeModal: null,
+  simplePopover: null,
+  saveStatus: 'saved',
+  isPlayingAnimation: false,
+  hasDrawn: false,
+  dismissedQuickStart: false,
+
+  editingTextLayerId: null,
+  editingBubbleRef: null,
+
+  bumpRender: () => {
+    set((s) => ({ renderVersion: s.renderVersion + 1, saveStatus: 'dirty' }));
+    scheduleAutosave(get);
+  },
+
+  setActiveTool: (tool) => {
+    const patch: Partial<StudioState> = { activeTool: tool, editingTextLayerId: null, editingBubbleRef: null };
+    if (tool === 'eraser') {
+      const p = getBrushPreset('hard-eraser');
+      patch.brushPresetId = p.id;
+      patch.brushSettings = { ...p.settings };
+    } else if (tool === 'smudge') {
+      const p = getBrushPreset('smudge-blend');
+      patch.brushPresetId = p.id;
+      patch.brushSettings = { ...p.settings };
+    } else if (tool === 'brush' && get().brushSettings.blendOp !== 'normal') {
+      const p = getBrushPreset('g-pen');
+      patch.brushPresetId = p.id;
+      patch.brushSettings = { ...p.settings };
+    }
+    set(patch);
+  },
+
+  selectBrushPreset: (presetId) => {
+    const p = getBrushPreset(presetId);
+    set({
+      brushPresetId: p.id,
+      brushSettings: { ...p.settings },
+      activeTool: p.settings.blendOp === 'erase' ? 'eraser' : p.settings.blendOp === 'smudge' ? 'smudge' : 'brush',
+    });
+  },
+
+  updateBrushSettings: (patch) =>
+    set((s) => ({ brushSettings: { ...s.brushSettings, ...patch } })),
+
+  setLiquifyMode: (liquifyMode) => set({ liquifyMode }),
+  setLiquifyStrength: (liquifyStrength) => set({ liquifyStrength }),
+  setShapeKind: (shapeKind) => set({ shapeKind }),
+  setBubbleStyle: (bubbleStyle) => set({ bubbleStyle }),
+  setFillOptions: (patch) => set(patch),
+  setComicGutter: (comicGutter) => set({ comicGutter }),
+
+  setPrimaryColor: (hex) => set({ primaryColor: hex, transparentColor: false }),
+  setSecondaryColor: (hex) => set({ secondaryColor: hex }),
+  swapColors: () =>
+    set((s) => ({ primaryColor: s.secondaryColor, secondaryColor: s.primaryColor, transparentColor: false })),
+  toggleTransparentColor: () => set((s) => ({ transparentColor: !s.transparentColor })),
+  addSwatchToPalette: (hex) =>
+    set((s) => ({
+      palettes: s.palettes.map((p) =>
+        p.id === s.activePaletteId && !p.colors.includes(hex)
+          ? { ...p, colors: [...p.colors, hex] }
+          : p
+      ),
+    })),
+  setActivePaletteId: (activePaletteId) => set({ activePaletteId }),
+
+  setViewport: (patch) => set((s) => ({ viewport: { ...s.viewport, ...patch } })),
+  requestFitView: () => set((s) => ({ fitTrigger: s.fitTrigger + 1 })),
+  setUIMode: (uiMode) => set({ uiMode, simplePopover: null }),
+
+  applyStudioPreset: (preset) => {
+    set((s) => {
+      if (preset === 'illustration') {
+        return { studioPreset: preset, uiMode: 'studio', activeRightTab: 'brush', showTimeline: false, activeTool: 'brush' };
+      }
+      if (preset === 'design') {
+        return { studioPreset: preset, uiMode: 'studio', activeRightTab: 'properties', showTimeline: false, activeTool: 'vector-select' };
+      }
+      if (preset === 'comic') {
+        return { studioPreset: preset, uiMode: 'studio', activeRightTab: 'properties', showTimeline: false, activeTool: 'panel-knife' };
+      }
+      return {
+        studioPreset: preset,
+        uiMode: 'studio',
+        activeRightTab: 'layers',
+        showTimeline: true,
+        doc: { ...s.doc, animation: { ...s.doc.animation, enabled: true } },
+        renderVersion: s.renderVersion + 1,
+      };
+    });
+  },
+
+  toggleTheme: () => {
+    const next = get().theme === 'dark' ? 'light' : 'dark';
+    document.body.dataset.theme = next;
+    set({ theme: next });
+  },
+
+  toggleLang: () => set((s) => ({ lang: s.lang === 'ko' ? 'en' : 'ko' })),
+  setActiveRightTab: (activeRightTab) => set({ activeRightTab }),
+  setShowTimeline: (showTimeline) =>
+    set((s) => ({
+      showTimeline,
+      doc: showTimeline ? { ...s.doc, animation: { ...s.doc.animation, enabled: true } } : s.doc,
+      renderVersion: s.renderVersion + 1,
+    })),
+  openRadialMenu: (x, y) => set({ showRadialMenu: true, radialPos: { x, y } }),
+  closeRadialMenu: () => set({ showRadialMenu: false }),
+  setShowCommandPalette: (showCommandPalette) => set({ showCommandPalette }),
+  setActiveModal: (activeModal) => set({ activeModal }),
+  setSimplePopover: (simplePopover) => set({ simplePopover }),
+  setHasDrawn: (hasDrawn) => set({ hasDrawn }),
+  dismissQuickStart: () => set({ dismissedQuickStart: true }),
+  setEditingTextLayer: (editingTextLayerId) => set({ editingTextLayerId }),
+  setEditingBubbleRef: (editingBubbleRef) => set({ editingBubbleRef }),
+  setSmartGuides: (smartGuides) => set({ smartGuides }),
+
+  renameDocument: (name) => {
+    set((s) => ({ doc: { ...s.doc, name, updatedAt: Date.now() }, saveStatus: 'dirty' }));
+    scheduleAutosave(get);
+  },
+
+  setBackgroundColor: (color) => {
+    const prev = get().doc.backgroundColor;
+    if (prev === color) return;
+    engine.history.push({
+      label: '배경 색상 변경',
+      kind: 'doc',
+      layersBefore: structuredClone(get().doc.layers),
+      layersAfter: structuredClone(get().doc.layers),
+      bgBefore: prev,
+      bgAfter: color,
+    });
+    set((s) => ({
+      doc: { ...s.doc, backgroundColor: color, updatedAt: Date.now() },
+      renderVersion: s.renderVersion + 1,
+      historyVersion: s.historyVersion + 1,
+      saveStatus: 'dirty',
+    }));
+    scheduleAutosave(get);
+  },
+
+  toggleCMYKProof: () =>
+    set((s) => ({
+      doc: { ...s.doc, cmykProof: !s.doc.cmykProof },
+      renderVersion: s.renderVersion + 1,
+    })),
+
+  updateRulers: (updater) => {
+    set((s) => ({
+      doc: { ...s.doc, rulers: updater(structuredClone(s.doc.rulers)), updatedAt: Date.now() },
+      saveStatus: 'dirty',
+    }));
+    scheduleAutosave(get);
+  },
+
+  updateDoc: (updater, pushHistoryLabel) => {
+    const before = structuredClone(get().doc.layers);
+    const bgBefore = get().doc.backgroundColor;
+    const next = updater(get().doc);
+    if (pushHistoryLabel) {
+      engine.history.push({
+        label: pushHistoryLabel,
+        kind: 'doc',
+        layersBefore: before,
+        layersAfter: structuredClone(next.layers),
+        bgBefore,
+        bgAfter: next.backgroundColor,
+      });
+    }
+    set((s) => ({
+      doc: { ...next, updatedAt: Date.now() },
+      renderVersion: s.renderVersion + 1,
+      historyVersion: pushHistoryLabel ? s.historyVersion + 1 : s.historyVersion,
+      saveStatus: 'dirty',
+    }));
+    scheduleAutosave(get);
+  },
+
+  pushRasterHistory: (label, bufferKey, rect, before, after) => {
+    engine.history.push({ label, kind: 'raster', bufferKey, rect, before, after });
+    set((s) => ({ historyVersion: s.historyVersion + 1, saveStatus: 'dirty' }));
+    get().captureTimelapse(false);
+    scheduleAutosave(get);
+  },
+
+  undo: () => {
+    const next = engine.history.undo(get().doc, engine.buffers);
+    if (!next) return;
+    set((s) => ({
+      doc: next,
+      renderVersion: s.renderVersion + 1,
+      historyVersion: s.historyVersion + 1,
+      saveStatus: 'dirty',
+    }));
+    scheduleAutosave(get);
+  },
+
+  redo: () => {
+    const next = engine.history.redo(get().doc, engine.buffers);
+    if (!next) return;
+    set((s) => ({
+      doc: next,
+      renderVersion: s.renderVersion + 1,
+      historyVersion: s.historyVersion + 1,
+      saveStatus: 'dirty',
+    }));
+    scheduleAutosave(get);
+  },
+
+  captureTimelapse: (force = false) => {
+    const { doc } = get();
+    const rendered = engine.compositor.render(doc, { includeChecker: false, showOnionSkin: false });
+    engine.timelapse.capture(rendered, force);
+  },
+
+  selectLayer: (id) => set({ activeLayerId: id, editingMaskLayerId: null, selectedObjectIds: [], selectedBubbleId: null }),
+  toggleEditingMask: (id) =>
+    set((s) => ({
+      activeLayerId: id,
+      editingMaskLayerId: s.editingMaskLayerId === id ? null : id,
+    })),
+
+  addLayer: (type, name, extra = {}) => {
+    const { doc } = get();
+    const defaultNames: Record<LayerType, string> = {
+      raster: `래스터 ${doc.layers.length + 1}`,
+      vector: `벡터 ${doc.layers.length + 1}`,
+      text: '텍스트',
+      'comic-panel': '만화 컷',
+      'comic-bubble': '말풍선',
+      speedline: '집중선',
+      adjustment: '보정 레이어',
+      folder: '폴더',
+    };
+    const overrides: Partial<Layer> = { ...extra };
+    if (type === 'vector' && !overrides.vectorObjects) overrides.vectorObjects = [];
+    if (type === 'comic-panel' && !overrides.comicPanels) {
+      overrides.comicPanels = createComicLayoutPreset('manga5', doc.width, doc.height, get().comicGutter);
+    }
+    if (type === 'comic-bubble' && !overrides.comicBubbles) {
+      overrides.comicBubbles = [
+        {
+          id: uid('bbl'),
+          style: get().bubbleStyle,
+          x: doc.width / 2,
+          y: doc.height / 2,
+          width: 280,
+          height: 130,
+          tailX: doc.width / 2 - 80,
+          tailY: doc.height / 2 + 120,
+          hasTail: true,
+          fillColor: '#ffffff',
+          strokeColor: '#111317',
+          strokeWidth: 4,
+          text: '대사 입력',
+          fontSize: 28,
+          fontFamily: "'Noto Sans KR', sans-serif",
+          textColor: '#111317',
+          vertical: false,
+        },
+      ];
+    }
+    if (type === 'speedline' && !overrides.speedlineData) {
+      overrides.speedlineData = {
+        kind: 'focus',
+        centerX: doc.width / 2,
+        centerY: doc.height / 2,
+        innerRadius: Math.min(doc.width, doc.height) * 0.24,
+        outerRadius: Math.max(doc.width, doc.height),
+        angle: 0,
+        density: 90,
+        lineWidth: 3.2,
+        taper: 0.9,
+        jitter: 0.35,
+        color: '#111317',
+        seed: Math.floor(Math.random() * 9999),
+      };
+    }
+    if (type === 'text' && !overrides.textData) {
+      overrides.textData = {
+        text: 'CanvasCut',
+        x: doc.width / 2,
+        y: doc.height / 2 - 30,
+        fontSize: 56,
+        fontFamily: "'Noto Sans KR', sans-serif",
+        fontWeight: 800,
+        italic: false,
+        color: get().primaryColor,
+        align: 'center',
+        letterSpacing: 0,
+        lineHeight: 1.25,
+        outlineWidth: 0,
+        outlineColor: '#ffffff',
+        vertical: false,
+        rotation: 0,
+      };
+    }
+
+    const layer = createLayer(type, name || defaultNames[type], overrides);
+    if (type === 'raster') {
+      engine.buffers.getOrCreate(layer.id, doc.width, doc.height);
+    }
+
+    get().updateDoc((d) => ({ ...d, layers: [...d.layers, layer] }), `레이어 추가: ${layer.name}`);
+    set({
+      activeLayerId: layer.id,
+      editingMaskLayerId: null,
+      hasDrawn: true,
+      selectedBubbleId: layer.comicBubbles?.[0]?.id ?? null,
+    });
+    return layer;
+  },
+
+  deleteLayer: (id) => {
+    const { doc } = get();
+    if (doc.layers.length <= 1) return;
+    const idx = doc.layers.findIndex((l) => l.id === id);
+    if (idx === -1) return;
+    const remaining = doc.layers.filter((l) => l.id !== id);
+    const nextActive = remaining[Math.max(0, idx - 1)].id;
+    get().updateDoc((d) => ({ ...d, layers: d.layers.filter((l) => l.id !== id) }), '레이어 삭제');
+    set({ activeLayerId: nextActive, editingMaskLayerId: null });
+  },
+
+  duplicateLayer: (id) => {
+    const { doc } = get();
+    const idx = doc.layers.findIndex((l) => l.id === id);
+    if (idx === -1) return;
+    const src = doc.layers[idx];
+    const copy: Layer = structuredClone({ ...src, id: uid('lyr'), name: `${src.name} 복사` });
+    if (src.type === 'raster') {
+      if (src.isAnimated) {
+        for (let f = 0; f < doc.animation.frameCount; f++) {
+          if (engine.buffers.has(`${src.id}:${f}`)) {
+            engine.buffers.duplicateKey(`${src.id}:${f}`, `${copy.id}:${f}`);
+          }
+        }
+      } else {
+        engine.buffers.duplicateKey(src.id, copy.id);
+      }
+    }
+    if (src.maskEnabled && engine.buffers.has(`mask:${src.id}`)) {
+      engine.buffers.duplicateKey(`mask:${src.id}`, `mask:${copy.id}`);
+    }
+    const layers = [...doc.layers];
+    layers.splice(idx + 1, 0, copy);
+    get().updateDoc((d) => ({ ...d, layers }), '레이어 복제');
+    set({ activeLayerId: copy.id });
+  },
+
+  mergeLayerDown: (id) => {
+    const { doc } = get();
+    const idx = doc.layers.findIndex((l) => l.id === id);
+    if (idx <= 0) return;
+    const upper = doc.layers[idx];
+    const lower = doc.layers[idx - 1];
+    if (upper.type === 'folder' || lower.type === 'folder') return;
+
+    const merged = createLayer('raster', lower.name, { visible: true, opacity: 1, blendMode: 'source-over' });
+    const singleDoc: CanvasCutDocument = {
+      ...doc,
+      backgroundColor: 'transparent',
+      layers: [lower, upper],
+    };
+    const rendered = engine.compositor.render(singleDoc, { transparentBg: true, includeChecker: false });
+    const buf = engine.buffers.getOrCreate(merged.id, doc.width, doc.height);
+    buf.getContext('2d')?.drawImage(rendered, 0, 0);
+
+    const layers = [...doc.layers];
+    layers.splice(idx - 1, 2, merged);
+    get().updateDoc((d) => ({ ...d, layers }), '레이어 병합');
+    set({ activeLayerId: merged.id });
+  },
+
+  clearActiveLayer: () => {
+    const { doc, activeLayerId, editingMaskLayerId } = get();
+    const layer = doc.layers.find((l) => l.id === activeLayerId);
+    if (!layer || layer.locked || layer.type !== 'raster') return;
+    const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, editingMaskLayerId === layer.id);
+    const canvas = engine.buffers.getOrCreate(key, doc.width, doc.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const before = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    engine.buffers.clearKey(key, editingMaskLayerId === layer.id);
+    const after = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    get().pushRasterHistory('레이어 비우기', key, { x: 0, y: 0, w: canvas.width, h: canvas.height }, before, after);
+    get().bumpRender();
+  },
+
+  reorderLayer: (fromId, toId) => {
+    if (fromId === toId) return;
+    get().updateDoc((d) => {
+      const list = [...d.layers];
+      const fi = list.findIndex((l) => l.id === fromId);
+      const ti = list.findIndex((l) => l.id === toId);
+      if (fi < 0 || ti < 0) return d;
+      const [moved] = list.splice(fi, 1);
+      list.splice(ti, 0, moved);
+      return { ...d, layers: list };
+    }, '레이어 순서 변경');
+  },
+
+  updateLayer: (id, patch, historyLabel) => {
+    if (patch.maskEnabled) {
+      engine.buffers.getOrCreate(`mask:${id}`, get().doc.width, get().doc.height);
+    }
+    get().updateDoc(
+      (d) => ({
+        ...d,
+        layers: d.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)),
+      }),
+      historyLabel
+    );
+  },
+
+  addAdjustmentLayer: (adj, name) => {
+    get().addLayer('adjustment', name, { adjustmentData: adj });
+  },
+
+  setSelectedObjectIds: (selectedObjectIds) => set({ selectedObjectIds }),
+
+  addVectorObject: (obj) => {
+    const { doc, activeLayerId } = get();
+    let layer = doc.layers.find((l) => l.id === activeLayerId && l.type === 'vector');
+    if (!layer) {
+      layer = get().addLayer('vector', '벡터 디자인', { vectorObjects: [obj] });
+      set({ selectedObjectIds: [obj.id], hasDrawn: true });
+      return;
+    }
+    get().updateDoc(
+      (d) => ({
+        ...d,
+        layers: d.layers.map((l) =>
+          l.id === layer!.id ? { ...l, vectorObjects: [...(l.vectorObjects ?? []), obj] } : l
+        ),
+      }),
+      `도형 추가: ${obj.name}`
+    );
+    set({ selectedObjectIds: [obj.id], hasDrawn: true });
+  },
+
+  updateVectorObject: (id, patch, recordHistory = false) => {
+    get().updateDoc(
+      (d) => ({
+        ...d,
+        layers: d.layers.map((l) =>
+          l.type === 'vector' && l.vectorObjects?.some((o) => o.id === id)
+            ? { ...l, vectorObjects: l.vectorObjects.map((o) => (o.id === id ? { ...o, ...patch } : o)) }
+            : l
+        ),
+      }),
+      recordHistory ? '벡터 속성 변경' : undefined
+    );
+  },
+
+  deleteSelectedObjects: () => {
+    const { selectedObjectIds, activeLayerId } = get();
+    if (selectedObjectIds.length === 0) return;
+    get().updateDoc(
+      (d) => ({
+        ...d,
+        layers: d.layers.map((l) =>
+          l.id === activeLayerId && l.vectorObjects
+            ? { ...l, vectorObjects: l.vectorObjects.filter((o) => !selectedObjectIds.includes(o.id)) }
+            : l
+        ),
+      }),
+      '벡터 오브젝트 삭제'
+    );
+    set({ selectedObjectIds: [] });
+  },
+
+  alignSelectedObjects: (mode) => {
+    const { activeLayerId, selectedObjectIds } = get();
+    get().updateDoc(
+      (d) => ({
+        ...d,
+        layers: d.layers.map((l) =>
+          l.id === activeLayerId && l.vectorObjects
+            ? { ...l, vectorObjects: alignObjects(l.vectorObjects, selectedObjectIds, mode) }
+            : l
+        ),
+      }),
+      '오브젝트 정렬'
+    );
+  },
+
+  distributeSelectedObjects: (axis) => {
+    const { activeLayerId, selectedObjectIds } = get();
+    get().updateDoc(
+      (d) => ({
+        ...d,
+        layers: d.layers.map((l) =>
+          l.id === activeLayerId && l.vectorObjects
+            ? { ...l, vectorObjects: distributeObjects(l.vectorObjects, selectedObjectIds, axis) }
+            : l
+        ),
+      }),
+      '오브젝트 균등 분배'
+    );
+  },
+
+  autoLayoutSelectedObjects: (dir, gap = 20) => {
+    const { activeLayerId, selectedObjectIds } = get();
+    get().updateDoc(
+      (d) => ({
+        ...d,
+        layers: d.layers.map((l) =>
+          l.id === activeLayerId && l.vectorObjects
+            ? { ...l, vectorObjects: autoLayoutObjects(l.vectorObjects, selectedObjectIds, dir, gap) }
+            : l
+        ),
+      }),
+      '오토 레이아웃'
+    );
+  },
+
+  booleanSelectedObjects: (op) => {
+    const { doc, activeLayerId, selectedObjectIds } = get();
+    const layer = doc.layers.find((l) => l.id === activeLayerId && l.type === 'vector');
+    if (!layer?.vectorObjects || selectedObjectIds.length < 2) return;
+    const objA = layer.vectorObjects.find((o) => o.id === selectedObjectIds[0]);
+    const objB = layer.vectorObjects.find((o) => o.id === selectedObjectIds[1]);
+    if (!objA || !objB) return;
+    const result = performBooleanOp(objA, objB, op);
+    get().updateDoc(
+      (d) => ({
+        ...d,
+        layers: d.layers.map((l) =>
+          l.id === layer.id && l.vectorObjects
+            ? {
+                ...l,
+                vectorObjects: [
+                  ...l.vectorObjects.filter((o) => o.id !== objA.id && o.id !== objB.id),
+                  result,
+                ],
+              }
+            : l
+        ),
+      }),
+      `불리언 ${op}`
+    );
+    set({ selectedObjectIds: [result.id] });
+  },
+
+  applyComicLayout: (preset) => {
+    const { doc, comicGutter } = get();
+    const panels = createComicLayoutPreset(preset, doc.width, doc.height, comicGutter);
+    const existing = doc.layers.find((l) => l.type === 'comic-panel');
+    if (existing) {
+      get().updateLayer(existing.id, { comicPanels: panels }, '만화 컷 템플릿 적용');
+      set({ activeLayerId: existing.id, hasDrawn: true });
+    } else {
+      get().addLayer('comic-panel', '만화 컷 프레임', { comicPanels: panels });
+    }
+  },
+
+  setSelectedBubbleId: (selectedBubbleId) => set({ selectedBubbleId }),
+
+  updateSpeechBubble: (layerId, bubbleId, patch) => {
+    get().updateDoc((d) => ({
+      ...d,
+      layers: d.layers.map((l) =>
+        l.id === layerId && l.comicBubbles
+          ? { ...l, comicBubbles: l.comicBubbles.map((b) => (b.id === bubbleId ? { ...b, ...patch } : b)) }
+          : l
+      ),
+    }));
+  },
+
+  setCurrentFrame: (frame) => {
+    const count = get().doc.animation.frameCount;
+    const f = ((frame % count) + count) % count;
+    set((s) => ({
+      doc: { ...s.doc, animation: { ...s.doc.animation, currentFrame: f } },
+      renderVersion: s.renderVersion + 1,
+    }));
+  },
+
+  setAnimationFps: (fps) =>
+    set((s) => ({
+      doc: { ...s.doc, animation: { ...s.doc.animation, fps: Math.max(1, Math.min(30, fps)) } },
+    })),
+
+  toggleAnimationPlay: () => set((s) => ({ isPlayingAnimation: !s.isPlayingAnimation })),
+  toggleLoop: () =>
+    set((s) => ({ doc: { ...s.doc, animation: { ...s.doc.animation, loop: !s.doc.animation.loop } } })),
+  toggleOnionSkin: () =>
+    set((s) => ({
+      doc: {
+        ...s.doc,
+        animation: {
+          ...s.doc.animation,
+          onionSkin: { ...s.doc.animation.onionSkin, enabled: !s.doc.animation.onionSkin.enabled },
+        },
+      },
+      renderVersion: s.renderVersion + 1,
+    })),
+
+  addAnimationFrame: () =>
+    set((s) => {
+      const nextCount = s.doc.animation.frameCount + 1;
+      const nextFrame = nextCount - 1;
+      return {
+        doc: { ...s.doc, animation: { ...s.doc.animation, enabled: true, frameCount: nextCount, currentFrame: nextFrame } },
+        renderVersion: s.renderVersion + 1,
+      };
+    }),
+
+  duplicateAnimationFrame: () => {
+    const { doc } = get();
+    const cur = doc.animation.currentFrame;
+    const nextIdx = doc.animation.frameCount;
+    for (const l of doc.layers) {
+      if (l.isAnimated && l.type === 'raster') {
+        engine.buffers.duplicateKey(`${l.id}:${cur}`, `${l.id}:${nextIdx}`);
+      }
+    }
+    set((s) => ({
+      doc: { ...s.doc, animation: { ...s.doc.animation, frameCount: nextIdx + 1, currentFrame: nextIdx } },
+      renderVersion: s.renderVersion + 1,
+    }));
+  },
+
+  deleteAnimationFrame: () => {
+    const { doc } = get();
+    if (doc.animation.frameCount <= 1) return;
+    const cur = doc.animation.currentFrame;
+    const nextCount = doc.animation.frameCount - 1;
+    for (const l of doc.layers) {
+      if (!l.isAnimated) continue;
+      for (let f = cur; f < nextCount; f++) {
+        engine.buffers.duplicateKey(`${l.id}:${f + 1}`, `${l.id}:${f}`);
+      }
+      engine.buffers.delete(`${l.id}:${nextCount}`);
+    }
+    set((s) => ({
+      doc: { ...s.doc, animation: { ...s.doc.animation, frameCount: nextCount, currentFrame: Math.min(cur, nextCount - 1) } },
+      renderVersion: s.renderVersion + 1,
+    }));
+  },
+
+  toggleLayerAnimated: (id) => {
+    const { doc } = get();
+    const layer = doc.layers.find((l) => l.id === id);
+    if (!layer || layer.type !== 'raster') return;
+    const enabling = !layer.isAnimated;
+    if (enabling) {
+      const cur = doc.animation.currentFrame;
+      engine.buffers.duplicateKey(layer.id, `${layer.id}:${cur}`);
+    } else {
+      engine.buffers.duplicateKey(`${layer.id}:${doc.animation.currentFrame}`, layer.id);
+    }
+    get().updateDoc((d) => ({
+      ...d,
+      animation: { ...d.animation, enabled: enabling ? true : d.animation.enabled },
+      layers: d.layers.map((l) => (l.id === id ? { ...l, isAnimated: enabling } : l)),
+    }));
+    set({ showTimeline: enabling ? true : get().showTimeline });
+  },
+
+  newProject: (name, width, height, dpi, bg) => {
+    const doc = createBlankDocument(name, width, height, dpi, bg);
+    set((s) => ({
+      doc,
+      activeLayerId: doc.layers[doc.layers.length - 1].id,
+      editingMaskLayerId: null,
+      selectedObjectIds: [],
+      selectedBubbleId: null,
+      hasDrawn: false,
+      dismissedQuickStart: false,
+      isPlayingAnimation: false,
+      activeModal: null,
+      renderVersion: s.renderVersion + 1,
+      historyVersion: s.historyVersion + 1,
+      fitTrigger: s.fitTrigger + 1,
+    }));
+    scheduleAutosave(get);
+  },
+
+  loadShowcase: () => {
+    const doc = buildShowcaseDocument(engine.buffers);
+    engine.selection.resize(doc.width, doc.height);
+    engine.history.clear();
+    engine.timelapse.clear();
+    const rendered = engine.compositor.render(doc, { includeChecker: false });
+    engine.timelapse.capture(rendered, true);
+    set((s) => ({
+      doc,
+      activeLayerId: doc.layers[4].id,
+      editingMaskLayerId: null,
+      selectedObjectIds: [],
+      selectedBubbleId: null,
+      hasDrawn: true,
+      dismissedQuickStart: true,
+      showTimeline: true,
+      activeModal: null,
+      studioPreset: 'illustration',
+      renderVersion: s.renderVersion + 1,
+      historyVersion: s.historyVersion + 1,
+      fitTrigger: s.fitTrigger + 1,
+    }));
+    scheduleAutosave(get);
+  },
+
+  loadSerializedProject: async (payload) => {
+    engine.buffers.setDimensions(payload.doc.width, payload.doc.height);
+    await engine.buffers.hydrateAll(payload.rasterData || {});
+    engine.selection.resize(payload.doc.width, payload.doc.height);
+    engine.history.clear();
+    engine.timelapse.clear();
+    set((s) => ({
+      doc: payload.doc,
+      activeLayerId: payload.doc.layers[payload.doc.layers.length - 1]?.id ?? '',
+      editingMaskLayerId: null,
+      selectedObjectIds: [],
+      selectedBubbleId: null,
+      hasDrawn: true,
+      dismissedQuickStart: true,
+      activeModal: null,
+      showTimeline: payload.doc.animation.enabled,
+      renderVersion: s.renderVersion + 1,
+      historyVersion: s.historyVersion + 1,
+      fitTrigger: s.fitTrigger + 1,
+      saveStatus: 'saved',
+    }));
+  },
+
+  loadProjectById: async (id) => {
+    const payload = await loadProjectFromDB(id);
+    if (payload) await get().loadSerializedProject(payload);
+  },
+
+  replaceDocument: (doc) => {
+    engine.selection.resize(doc.width, doc.height);
+    engine.history.clear();
+    set((s) => ({
+      doc,
+      activeLayerId: doc.layers[doc.layers.length - 1]?.id ?? '',
+      hasDrawn: true,
+      dismissedQuickStart: true,
+      activeModal: null,
+      renderVersion: s.renderVersion + 1,
+      historyVersion: s.historyVersion + 1,
+      fitTrigger: s.fitTrigger + 1,
+    }));
+    scheduleAutosave(get);
+  },
+
+  persistNow: async () => {
+    const { doc } = get();
+    set({ saveStatus: 'saving' });
+    try {
+      const payload = serializeDocument(doc, engine.buffers, engine.compositor);
+      await saveProjectToDB(payload);
+      set({ saveStatus: 'saved' });
+    } catch {
+      set({ saveStatus: 'dirty' });
+    }
+  },
+}));
+
+export const getBlendModeList = (): BlendMode[] => [
+  'source-over', 'multiply', 'screen', 'overlay', 'darken', 'lighten',
+  'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference',
+  'exclusion', 'hue', 'saturation', 'color', 'luminosity', 'lighter',
+  'linear-burn', 'linear-light', 'pin-light', 'subtract', 'divide',
+];
+
+export { BRUSH_PRESETS };

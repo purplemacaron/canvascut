@@ -1,0 +1,86 @@
+:root {
+  --font-ui: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: 'Noto Serif KR', 'Nanum Myeongjo', Georgia, serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+
+  --topbar-h: 38px;
+  --optbar-h: 34px;
+  --statusbar-h: 24px;
+  --toolrail-w: 68px;
+  --rightdock-w: 288px;
+  --timeline-h: 164px;
+
+  --z-canvas: 1;
+  --z-overlay: 10;
+  --z-floating: 30;
+  --z-dock: 40;
+  --z-topbar: 60;
+  --z-popover: 80;
+  --z-radial: 120;
+  --z-modal: 150;
+}
+
+body[data-theme='dark'] {
+  --bg-canvas-surround: #16171a;
+  --bg-chrome: #1e1f22;
+  --bg-panel: #24262a;
+  --bg-elevated: #2d3035;
+  --bg-input: #191a1d;
+  --bg-hover: rgba(255, 255, 255, 0.07);
+  --bg-active: rgba(47, 128, 237, 0.16);
+
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-default: rgba(255, 255, 255, 0.12);
+
+  --text-primary: #e4e6ea;
+  --text-secondary: #9ca1aa;
+  --text-muted: #70757f;
+  --text-on-accent: #ffffff;
+
+  /* Single point color */
+  --accent: #2f80ed;
+  --accent-hover: #3f8ef7;
+  --accent-soft: rgba(47, 128, 237, 0.16);
+
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 8px 20px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.56);
+
+  --checker-a: #2d3036;
+  --checker-b: #23252a;
+}
+
+body[data-theme='light'] {
+  --bg-canvas-surround: #dcdedf;
+  --bg-chrome: #ededef;
+  --bg-panel: #f5f5f6;
+  --bg-elevated: #ffffff;
+  --bg-input: #e5e6e9;
+  --bg-hover: rgba(0, 0, 0, 0.06);
+  --bg-active: rgba(47, 128, 237, 0.12);
+
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --border-default: rgba(0, 0, 0, 0.14);
+
+  --text-primary: #1a1c20;
+  --text-secondary: #4e535c;
+  --text-muted: #787e89;
+  --text-on-accent: #ffffff;
+
+  /* Single point color */
+  --accent: #2f80ed;
+  --accent-hover: #1f6ed8;
+  --accent-soft: rgba(47, 128, 237, 0.12);
+
+  --shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.08);
+  --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.12);
+  --shadow-lg: 0 14px 34px rgba(0, 0, 0, 0.16);
+
+  --checker-a: #ebebeb;
+  --checker-b: #d6d6d6;
+}

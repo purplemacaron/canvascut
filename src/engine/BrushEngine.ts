@@ -1,0 +1,541 @@
+import type { PerspectiveRuler, Point, SymmetryRuler } from '../types/document';
+import type { BrushSettings, BrushTextureKind } from '../types/tools';
+import { clamp, dist, hexToRgb, lerp } from './math';
+import type { SelectionEngine } from './SelectionEngine';
+
+interface StrokeSample {
+  x: number;
+  y: number;
+  pressure: number;
+  tiltX: number;
+  tiltY: number;
+  time: number;
+}
+
+export class BrushEngine {
+  private isDrawing = false;
+  private lastPoint: StrokeSample | null = null;
+  private smoothPoint: Point | null = null;
+  private residualDist = 0;
+  private strokeDistance = 0;
+  private smudgeColor: [number, number, number] = [0, 0, 0];
+  private targetCanvas: HTMLCanvasElement | null = null;
+  private strokeLayer: HTMLCanvasElement;
+  private snapshotCanvas: HTMLCanvasElement;
+  private tipCache = new Map<string, HTMLCanvasElement>();
+  private texturePatterns = new Map<BrushTextureKind, HTMLCanvasElement>();
+
+  // Perspective ray lock state
+  private perspOrigin: Point | null = null;
+  private perspDir: Point | null = null;
+  private perspDecided = false;
+
+  // Dirty bounding box for crisp undo patch
+  dirtyMinX = 0;
+  dirtyMinY = 0;
+  dirtyMaxX = 0;
+  dirtyMaxY = 0;
+  private hasDirty = false;
+
+  constructor() {
+    this.strokeLayer = document.createElement('canvas');
+    this.snapshotCanvas = document.createElement('canvas');
+    this.initTextures();
+  }
+
+  private initTextures(): void {
+    const makeGrain = (kind: BrushTextureKind, density: number, contrast: number): HTMLCanvasElement => {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 128;
+      const ctx = c.getContext('2d');
+      if (!ctx) return c;
+      const img = ctx.createImageData(128, 128);
+      const d = img.data;
+      let seed = kind.length * 9137 + density * 17;
+      const rand = () => {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      };
+      for (let i = 0; i < 128 * 128; i++) {
+        const idx = i * 4;
+        const r = rand();
+        let a = 255;
+        if (kind === 'paper') a = r > 0.3 ? Math.round((0.55 + r * 0.45) * 255) : Math.round(r * contrast * 255);
+        else if (kind === 'charcoal') a = r > density ? 255 : Math.round(r * 90);
+        else if (kind === 'chalk') a = r > density * 0.85 ? Math.round((0.45 + r * 0.55) * 255) : Math.round(r * 70);
+        else if (kind === 'speckle') a = r > 0.78 ? 255 : 0;
+        d[idx] = 255;
+        d[idx + 1] = 255;
+        d[idx + 2] = 255;
+        d[idx + 3] = clamp(a, 0, 255);
+      }
+      ctx.putImageData(img, 0, 0);
+      return c;
+    };
+
+    this.texturePatterns.set('paper', makeGrain('paper', 0.35, 0.8));
+    this.texturePatterns.set('charcoal', makeGrain('charcoal', 0.42, 0.5));
+    this.texturePatterns.set('chalk', makeGrain('chalk', 0.36, 0.5));
+    this.texturePatterns.set('speckle', makeGrain('speckle', 0.78, 0.2));
+  }
+
+  private getBrushTip(
+    color: string,
+    settings: BrushSettings,
+    isErase: boolean
+  ): HTMLCanvasElement {
+    const key = `${isErase ? 'ERASE' : color}|${settings.hardness.toFixed(2)}|${settings.texture}|${settings.pixelMode}|${settings.aspectRatio.toFixed(2)}`;
+    const cached = this.tipCache.get(key);
+    if (cached) return cached;
+
+    if (this.tipCache.size > 48) {
+      this.tipCache.clear();
+    }
+
+    const size = 96;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) return c;
+
+    const [r, g, b] = isErase ? [0, 0, 0] : hexToRgb(color);
+    const cx = size / 2;
+    const cy = size / 2;
+    const radius = size / 2 - 2;
+
+    if (settings.pixelMode) {
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(0, 0, size, size);
+    } else if (settings.texture === 'speckle') {
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      for (let i = 0; i < 16; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const rr = Math.sqrt(Math.random()) * radius * 0.88;
+        const pr = 2.5 + Math.random() * 5.5;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, pr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, clamp(settings.aspectRatio, 0.12, 1));
+      const hard = clamp(settings.hardness, 0.01, 0.99);
+      const grad = ctx.createRadialGradient(0, 0, radius * hard * 0.92, 0, 0, radius);
+      grad.addColorStop(0, `rgba(${r},${g},${b},1)`);
+      grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      const tex = this.texturePatterns.get(settings.texture);
+      if (tex && settings.texture !== 'none') {
+        ctx.save();
+        ctx.globalCompositeOperation = 'destination-in';
+        ctx.drawImage(tex, 0, 0, size, size);
+        ctx.restore();
+      }
+    }
+
+    this.tipCache.set(key, c);
+    return c;
+  }
+
+  private getSymmetryTransforms(sym: SymmetryRuler): Array<{ angle: number; mirror: boolean }> {
+    const out: Array<{ angle: number; mirror: boolean }> = [{ angle: 0, mirror: false }];
+    if (sym.mode === 'vertical') {
+      out.push({ angle: 0, mirror: true });
+    } else if (sym.mode === 'horizontal') {
+      out.push({ angle: Math.PI, mirror: true });
+    } else if (sym.mode === 'quadrant') {
+      out.push({ angle: 0, mirror: true }, { angle: Math.PI, mirror: false }, { angle: Math.PI, mirror: true });
+    } else if (sym.mode === 'radial' || sym.mode === 'kaleidoscope') {
+      const n = clamp(Math.round(sym.slices), 2, 16);
+      for (let i = 1; i < n; i++) {
+        out.push({ angle: (i / n) * Math.PI * 2, mirror: false });
+      }
+      if (sym.mode === 'kaleidoscope') {
+        for (let i = 0; i < n; i++) {
+          out.push({ angle: (i / n) * Math.PI * 2, mirror: true });
+        }
+      }
+    }
+    return out;
+  }
+
+  private expandDirty(x: number, y: number, r: number): void {
+    const pad = r + 6;
+    if (!this.hasDirty) {
+      this.dirtyMinX = x - pad;
+      this.dirtyMinY = y - pad;
+      this.dirtyMaxX = x + pad;
+      this.dirtyMaxY = y + pad;
+      this.hasDirty = true;
+    } else {
+      this.dirtyMinX = Math.min(this.dirtyMinX, x - pad);
+      this.dirtyMinY = Math.min(this.dirtyMinY, y - pad);
+      this.dirtyMaxX = Math.max(this.dirtyMaxX, x + pad);
+      this.dirtyMaxY = Math.max(this.dirtyMaxY, y + pad);
+    }
+  }
+
+  private snapToPerspective(pt: Point, persp: PerspectiveRuler): Point {
+    if (persp.mode === 'none' || !persp.snapEnabled || !this.perspOrigin) return pt;
+    const dx = pt.x - this.perspOrigin.x;
+    const dy = pt.y - this.perspOrigin.y;
+    const d = Math.hypot(dx, dy);
+
+    if (!this.perspDecided) {
+      if (d < 12) return pt;
+      // Candidate rays: horizon H, vertical V (if 1/2pt), rays to VPs
+      const candidates: Point[] = [{ x: 1, y: 0 }];
+      if (persp.mode !== '3pt') candidates.push({ x: 0, y: 1 });
+      const vps = persp.mode === '1pt' ? [persp.vp1] : persp.mode === '2pt' ? [persp.vp1, persp.vp2] : [persp.vp1, persp.vp2, persp.vp3];
+      for (const vp of vps) {
+        const vx = vp.x - this.perspOrigin.x;
+        const vy = vp.y - this.perspOrigin.y;
+        const vl = Math.hypot(vx, vy);
+        if (vl > 1) candidates.push({ x: vx / vl, y: vy / vl });
+      }
+      const nx = dx / d;
+      const ny = dy / d;
+      let best = candidates[0];
+      let bestDot = -1;
+      for (const c of candidates) {
+        const dot = Math.abs(nx * c.x + ny * c.y);
+        if (dot > bestDot) {
+          bestDot = dot;
+          best = c;
+        }
+      }
+      this.perspDir = best;
+      this.perspDecided = true;
+    }
+
+    if (!this.perspDir) return pt;
+    const proj = dx * this.perspDir.x + dy * this.perspDir.y;
+    return {
+      x: this.perspOrigin.x + this.perspDir.x * proj,
+      y: this.perspOrigin.y + this.perspDir.y * proj,
+    };
+  }
+
+  private sampleCanvasRGB(canvas: HTMLCanvasElement, x: number, y: number): [number, number, number] | null {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const px = clamp(Math.floor(x), 0, canvas.width - 1);
+    const py = clamp(Math.floor(y), 0, canvas.height - 1);
+    const d = ctx.getImageData(px, py, 1, 1).data;
+    if (d[3] < 8) return null;
+    return [d[0], d[1], d[2]];
+  }
+
+  beginStroke(
+    canvas: HTMLCanvasElement,
+    sample: StrokeSample,
+    color: string,
+    settings: BrushSettings,
+    alphaLock: boolean,
+    selection: SelectionEngine,
+    sym: SymmetryRuler,
+    persp: PerspectiveRuler,
+    isTransparentMode: boolean
+  ): void {
+    this.targetCanvas = canvas;
+    this.isDrawing = true;
+    this.residualDist = 0;
+    this.strokeDistance = 0;
+    this.hasDirty = false;
+    this.smoothPoint = { x: sample.x, y: sample.y };
+    this.lastPoint = sample;
+    this.perspOrigin = { x: sample.x, y: sample.y };
+    this.perspDir = null;
+    this.perspDecided = false;
+
+    if (this.snapshotCanvas.width !== canvas.width || this.snapshotCanvas.height !== canvas.height) {
+      this.snapshotCanvas.width = canvas.width;
+      this.snapshotCanvas.height = canvas.height;
+      this.strokeLayer.width = canvas.width;
+      this.strokeLayer.height = canvas.height;
+    }
+
+    const snCtx = this.snapshotCanvas.getContext('2d');
+    snCtx?.clearRect(0, 0, canvas.width, canvas.height);
+    snCtx?.drawImage(canvas, 0, 0);
+
+    const stCtx = this.strokeLayer.getContext('2d');
+    stCtx?.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Seed smudge/wet pickup color
+    const picked = this.sampleCanvasRGB(canvas, sample.x, sample.y);
+    if (picked) this.smudgeColor = picked;
+    else this.smudgeColor = hexToRgb(color);
+
+    const isErase = settings.blendOp === 'erase' || isTransparentMode;
+    this.stamp(sample.x, sample.y, sample.pressure, color, settings, isErase, alphaLock, selection, sym);
+  }
+
+  continueStroke(
+    sample: StrokeSample,
+    color: string,
+    settings: BrushSettings,
+    alphaLock: boolean,
+    selection: SelectionEngine,
+    sym: SymmetryRuler,
+    persp: PerspectiveRuler,
+    isTransparentMode: boolean
+  ): void {
+    if (!this.isDrawing || !this.targetCanvas || !this.lastPoint) return;
+
+    const snapped = this.snapToPerspective({ x: sample.x, y: sample.y }, persp);
+    // Exponential moving-average stabilizer
+    const stab = clamp(settings.stabilization, 0, 10);
+    const alpha = stab <= 0 ? 1 : lerp(0.85, 0.14, stab / 10);
+    const sx = this.smoothPoint ? lerp(this.smoothPoint.x, snapped.x, alpha) : snapped.x;
+    const sy = this.smoothPoint ? lerp(this.smoothPoint.y, snapped.y, alpha) : snapped.y;
+    this.smoothPoint = { x: sx, y: sy };
+
+    const dt = Math.max(1, sample.time - this.lastPoint.time);
+    const segDist = Math.hypot(sx - this.lastPoint.x, sy - this.lastPoint.y);
+    if (segDist < 0.35) return;
+
+    // Velocity-simulated pressure for mouse users
+    let p = sample.pressure;
+    if (p <= 0 || p === 0.5) {
+      const vel = segDist / dt;
+      p = clamp(1 - vel * 0.32, 0.25, 1.0);
+    }
+
+    const isErase = settings.blendOp === 'erase' || isTransparentMode;
+    const step = Math.max(1, settings.size * clamp(settings.spacing, 0.04, 1.2));
+    let traveled = this.residualDist;
+    while (traveled + step <= segDist) {
+      traveled += step;
+      const t = traveled / segDist;
+      const px = lerp(this.lastPoint.x, sx, t);
+      const py = lerp(this.lastPoint.y, sy, t);
+      const pp = lerp(this.lastPoint.pressure, p, t);
+      this.strokeDistance += step;
+
+      if (settings.blendOp === 'smudge' || settings.wetness > 0.1) {
+        const under = this.sampleCanvasRGB(this.targetCanvas, px, py);
+        if (under) {
+          const mix = settings.blendOp === 'smudge' ? clamp(settings.mix * 0.4, 0.05, 0.6) : settings.wetness * 0.18;
+          this.smudgeColor = [
+            Math.round(lerp(this.smudgeColor[0], under[0], mix)),
+            Math.round(lerp(this.smudgeColor[1], under[1], mix)),
+            Math.round(lerp(this.smudgeColor[2], under[2], mix)),
+          ];
+        }
+      }
+
+      this.stamp(px, py, pp, color, settings, isErase, alphaLock, selection, sym);
+    }
+    this.residualDist = traveled - segDist;
+    this.lastPoint = { ...sample, x: sx, y: sy, pressure: p };
+  }
+
+  endStroke(): { dirtyRect: { x: number; y: number; w: number; h: number } | null } {
+    this.isDrawing = false;
+    this.lastPoint = null;
+    this.smoothPoint = null;
+    if (!this.hasDirty || !this.targetCanvas) return { dirtyRect: null };
+    const x = clamp(Math.floor(this.dirtyMinX), 0, this.targetCanvas.width);
+    const y = clamp(Math.floor(this.dirtyMinY), 0, this.targetCanvas.height);
+    const x2 = clamp(Math.ceil(this.dirtyMaxX), 0, this.targetCanvas.width);
+    const y2 = clamp(Math.ceil(this.dirtyMaxY), 0, this.targetCanvas.height);
+    this.targetCanvas = null;
+    if (x2 <= x || y2 <= y) return { dirtyRect: null };
+    return { dirtyRect: { x, y, w: x2 - x, h: y2 - y } };
+  }
+
+  private stamp(
+    x: number,
+    y: number,
+    pressure: number,
+    baseColor: string,
+    settings: BrushSettings,
+    isErase: boolean,
+    alphaLock: boolean,
+    selection: SelectionEngine,
+    sym: SymmetryRuler
+  ): void {
+    if (!this.targetCanvas) return;
+    const tCtx = this.targetCanvas.getContext('2d');
+    if (!tCtx) return;
+
+    const pFactor = settings.pressureSize ? clamp(pressure, 0.12, 1.15) : 1;
+    const taperBoost = settings.taper > 0 ? clamp(this.strokeDistance / Math.max(8, settings.size * 2.5 * settings.taper), 0.25, 1) : 1;
+    const sz = Math.max(1, settings.size * pFactor * taperBoost);
+    const flowAlpha = settings.flow * (settings.pressureOpacity ? clamp(pressure, 0.12, 1) : 1);
+
+    let useColor = baseColor;
+    if (settings.blendOp === 'smudge') {
+      useColor = `#${this.smudgeColor.map((v) => clamp(v, 0, 255).toString(16).padStart(2, '0')).join('')}`;
+    } else if (settings.wetness > 0.12 && !isErase) {
+      const [br, bg, bb] = hexToRgb(baseColor);
+      const m = settings.wetness * 0.65;
+      const rr = Math.round(lerp(br, this.smudgeColor[0], m));
+      const gg = Math.round(lerp(bg, this.smudgeColor[1], m));
+      const bb2 = Math.round(lerp(bb, this.smudgeColor[2], m));
+      useColor = `#${[rr, gg, bb2].map((v) => clamp(v, 0, 255).toString(16).padStart(2, '0')).join('')}`;
+    }
+
+    const tip = this.getBrushTip(useColor, settings, isErase);
+    const transforms = this.getSymmetryTransforms(sym);
+
+    let drawX = x;
+    let drawY = y;
+    if (settings.scatter > 0) {
+      drawX += (Math.random() - 0.5) * sz * settings.scatter * 2.4;
+      drawY += (Math.random() - 0.5) * sz * settings.scatter * 2.4;
+    }
+
+    const symRad = (sym.angle * Math.PI) / 180;
+    const sCtx = this.strokeLayer.getContext('2d');
+
+    for (const tr of transforms) {
+      let lx = drawX - sym.centerX;
+      let ly = drawY - sym.centerY;
+      // Rotate into ruler space
+      const c0 = Math.cos(-symRad);
+      const s0 = Math.sin(-symRad);
+      let rx = lx * c0 - ly * s0;
+      let ry = lx * s0 + ly * c0;
+      if (tr.mirror) rx = -rx;
+      const c1 = Math.cos(tr.angle + symRad);
+      const s1 = Math.sin(tr.angle + symRad);
+      const fx = sym.centerX + (rx * c1 - ry * s1);
+      const fy = sym.centerY + (rx * s1 + ry * c1);
+
+      this.expandDirty(fx, fy, sz * 0.75);
+
+      if (isErase) {
+        tCtx.save();
+        tCtx.globalCompositeOperation = 'destination-out';
+        tCtx.globalAlpha = flowAlpha * settings.opacity;
+        if (selection.active) {
+          // Respect selection mask when erasing
+          const w = this.targetCanvas.width;
+          const h = this.targetCanvas.height;
+          if (sCtx) {
+            sCtx.clearRect(0, 0, w, h);
+            sCtx.globalCompositeOperation = 'source-over';
+            sCtx.translate(fx, fy);
+            if (settings.angle) sCtx.rotate((settings.angle * Math.PI) / 180);
+            sCtx.drawImage(tip, -sz / 2, -sz / 2, sz, sz);
+            sCtx.setTransform(1, 0, 0, 1, 0, 0);
+            sCtx.globalCompositeOperation = 'destination-in';
+            sCtx.drawImage(selection.maskCanvas, 0, 0);
+            sCtx.globalCompositeOperation = 'source-over';
+            tCtx.drawImage(this.strokeLayer, 0, 0);
+          }
+        } else {
+          tCtx.translate(fx, fy);
+          if (settings.angle) tCtx.rotate((settings.angle * Math.PI) / 180);
+          tCtx.drawImage(tip, -sz / 2, -sz / 2, sz, sz);
+        }
+        tCtx.restore();
+      } else if (sCtx) {
+        // Draw into strokeLayer for opacity capping + alphaLock + selection mask cleanly
+        sCtx.save();
+        sCtx.globalAlpha = flowAlpha;
+        if (settings.pixelMode) {
+          sCtx.imageSmoothingEnabled = false;
+          const px = Math.round(fx - sz / 2);
+          const py = Math.round(fy - sz / 2);
+          sCtx.fillStyle = useColor;
+          sCtx.fillRect(px, py, Math.max(1, Math.round(sz)), Math.max(1, Math.round(sz)));
+        } else {
+          sCtx.translate(fx, fy);
+          if (settings.angle) sCtx.rotate((settings.angle * Math.PI) / 180);
+          sCtx.drawImage(tip, -sz / 2, -sz / 2, sz, sz);
+        }
+        sCtx.restore();
+      }
+    }
+
+    if (!isErase && sCtx) {
+      // Composite snapshot + clipped strokeLayer onto targetCanvas cleanly
+      tCtx.save();
+      tCtx.clearRect(0, 0, this.targetCanvas.width, this.targetCanvas.height);
+      tCtx.drawImage(this.snapshotCanvas, 0, 0);
+
+      if (alphaLock || selection.active) {
+        const tmp = document.createElement('canvas');
+        tmp.width = this.targetCanvas.width;
+        tmp.height = this.targetCanvas.height;
+        const tmpCtx = tmp.getContext('2d');
+        if (tmpCtx) {
+          tmpCtx.drawImage(this.strokeLayer, 0, 0);
+          if (alphaLock) {
+            tmpCtx.globalCompositeOperation = 'destination-in';
+            tmpCtx.drawImage(this.snapshotCanvas, 0, 0);
+          }
+          if (selection.active) {
+            tmpCtx.globalCompositeOperation = 'destination-in';
+            tmpCtx.drawImage(selection.maskCanvas, 0, 0);
+          }
+          tCtx.globalAlpha = settings.opacity;
+          tCtx.drawImage(tmp, 0, 0);
+        }
+      } else {
+        tCtx.globalAlpha = settings.opacity;
+        tCtx.drawImage(this.strokeLayer, 0, 0);
+      }
+      tCtx.restore();
+    }
+  }
+}
+
+export function renderBrushPreviewStrip(settings: BrushSettings, color = '#e8ecf2'): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 240;
+  c.height = 36;
+  const ctx = c.getContext('2d');
+  if (!ctx) return c;
+  const isErase = settings.blendOp === 'erase';
+  const strokeColor = isErase ? '#8e98a8' : color;
+  const steps = 42;
+  const maxR = clamp(settings.size * 0.28, 1.5, 11);
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = 14 + t * 212;
+    const y = 18 + Math.sin(t * Math.PI * 2) * 8.5;
+    const pressure = Math.sin(t * Math.PI);
+    const r = Math.max(0.9, maxR * (settings.pressureSize ? 0.25 + pressure * 0.85 : 0.78));
+    const a = settings.opacity * (settings.pressureOpacity ? 0.25 + pressure * 0.75 : 1);
+    ctx.save();
+    ctx.globalAlpha = clamp(a, 0.08, 1);
+    ctx.fillStyle = strokeColor;
+    if (settings.pixelMode) {
+      const s = Math.max(2, Math.round(r * 1.4));
+      ctx.fillRect(Math.round(x), Math.round(y - s / 2), s, s);
+    } else if (settings.texture === 'speckle') {
+      const jx = Math.sin(i * 19.3) * settings.scatter * 8;
+      const jy = Math.cos(i * 11.7) * settings.scatter * 6;
+      ctx.beginPath();
+      ctx.arc(x + jx, y + jy, Math.max(1.2, r * 0.45), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.translate(x, y);
+      if (settings.angle) ctx.rotate((settings.angle * Math.PI) / 180);
+      ctx.scale(1, clamp(settings.aspectRatio, 0.2, 1));
+      const hard = clamp(settings.hardness, 0.05, 0.99);
+      const grad = ctx.createRadialGradient(0, 0, r * hard * 0.85, 0, 0, r);
+      grad.addColorStop(0, strokeColor);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  return c;
+}

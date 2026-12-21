@@ -1,0 +1,247 @@
+import React, { useRef } from 'react';
+import {
+  Blend,
+  BoxSelect,
+  Brush,
+  Circle,
+  CircleDot,
+  Eraser,
+  Frame,
+  Hand,
+  Lasso,
+  Layers,
+  MessageSquare,
+  MousePointer2,
+  Move,
+  PaintBucket,
+  PenTool,
+  Pipette,
+  RotateCw,
+  Scissors,
+  Shapes,
+  Sliders,
+  Spline,
+  Type,
+  Wand2,
+  Waves,
+  ZoomIn,
+} from 'lucide-react';
+import { t } from '../i18n/translations';
+import { useStudioStore } from '../store/useStudioStore';
+import type { ToolId } from '../types/tools';
+
+interface ToolDef {
+  id: ToolId;
+  labelKey: string;
+  shortcut: string;
+  icon: React.ReactNode;
+}
+
+const STUDIO_GROUPS: ToolDef[][] = [
+  [
+    { id: 'brush', labelKey: 'toolBrush', shortcut: 'B', icon: <Brush size={14} /> },
+    { id: 'eraser', labelKey: 'toolEraser', shortcut: 'E', icon: <Eraser size={14} /> },
+    { id: 'smudge', labelKey: 'toolSmudge', shortcut: 'S', icon: <Blend size={14} /> },
+    { id: 'fill', labelKey: 'toolFill', shortcut: 'G', icon: <PaintBucket size={14} /> },
+    { id: 'liquify', labelKey: 'toolLiquify', shortcut: 'Y', icon: <Waves size={14} /> },
+    { id: 'eyedropper', labelKey: 'toolEyedropper', shortcut: 'I', icon: <Pipette size={14} /> },
+  ],
+  [
+    { id: 'vector-select', labelKey: 'toolVectorSelect', shortcut: 'V', icon: <MousePointer2 size={14} /> },
+    { id: 'node-edit', labelKey: 'toolNodeEdit', shortcut: 'A', icon: <Spline size={14} /> },
+    { id: 'pen', labelKey: 'toolPen', shortcut: 'P', icon: <PenTool size={14} /> },
+    { id: 'shape', labelKey: 'toolShape', shortcut: 'U', icon: <Shapes size={14} /> },
+    { id: 'frame', labelKey: 'toolFrame', shortcut: 'F', icon: <Frame size={14} /> },
+    { id: 'text', labelKey: 'toolText', shortcut: 'T', icon: <Type size={14} /> },
+  ],
+  [
+    { id: 'panel-knife', labelKey: 'toolPanelKnife', shortcut: 'K', icon: <Scissors size={14} /> },
+    { id: 'bubble', labelKey: 'toolBubble', shortcut: 'O', icon: <MessageSquare size={14} /> },
+  ],
+  [
+    { id: 'select-rect', labelKey: 'toolSelectRect', shortcut: 'M', icon: <BoxSelect size={14} /> },
+    { id: 'select-ellipse', labelKey: 'toolSelectEllipse', shortcut: 'J', icon: <Circle size={14} /> },
+    { id: 'lasso', labelKey: 'toolLasso', shortcut: 'L', icon: <Lasso size={14} /> },
+    { id: 'magic-wand', labelKey: 'toolMagicWand', shortcut: 'W', icon: <Wand2 size={14} /> },
+    { id: 'transform', labelKey: 'toolTransform', shortcut: 'Ctrl+T', icon: <Move size={14} /> },
+  ],
+  [
+    { id: 'hand', labelKey: 'toolHand', shortcut: 'H', icon: <Hand size={14} /> },
+    { id: 'zoom', labelKey: 'toolZoom', shortcut: 'Z', icon: <ZoomIn size={14} /> },
+    { id: 'rotate', labelKey: 'toolRotate', shortcut: 'R', icon: <RotateCw size={14} /> },
+  ],
+];
+
+const SIMPLE_TOOLS: ToolDef[] = [
+  { id: 'brush', labelKey: 'toolBrush', shortcut: 'B', icon: <Brush size={16} /> },
+  { id: 'eraser', labelKey: 'toolEraser', shortcut: 'E', icon: <Eraser size={16} /> },
+  { id: 'smudge', labelKey: 'toolSmudge', shortcut: 'S', icon: <Blend size={16} /> },
+  { id: 'fill', labelKey: 'toolFill', shortcut: 'G', icon: <PaintBucket size={16} /> },
+  { id: 'vector-select', labelKey: 'toolVectorSelect', shortcut: 'V', icon: <MousePointer2 size={16} /> },
+  { id: 'shape', labelKey: 'toolShape', shortcut: 'U', icon: <Shapes size={16} /> },
+  { id: 'text', labelKey: 'toolText', shortcut: 'T', icon: <Type size={16} /> },
+  { id: 'panel-knife', labelKey: 'toolPanelKnife', shortcut: 'K', icon: <Scissors size={16} /> },
+  { id: 'eyedropper', labelKey: 'toolEyedropper', shortcut: 'I', icon: <Pipette size={16} /> },
+];
+
+const VerticalScrub: React.FC<{
+  value: number;
+  min: number;
+  max: number;
+  label: string;
+  onChange: (val: number) => void;
+}> = ({ value, min, max, label, onChange }) => {
+  const trackRef = useRef<HTMLDivElement>(null);
+
+  const updateFromClientY = (clientY: number) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const ratio = 1 - Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    onChange(min + ratio * (max - min));
+  };
+
+  const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+
+  return (
+    <div className="v-slider-wrap">
+      <span className="v-slider-label">{label}</span>
+      <div
+        ref={trackRef}
+        className="v-slider-track"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          updateFromClientY(e.clientY);
+        }}
+        onPointerMove={(e) => {
+          if (e.buttons !== 1) return;
+          updateFromClientY(e.clientY);
+        }}
+      >
+        <div className="v-slider-fill" style={{ height: `${pct}%` }} />
+      </div>
+    </div>
+  );
+};
+
+export const ToolBar: React.FC = () => {
+  const uiMode = useStudioStore((s) => s.uiMode);
+  const activeTool = useStudioStore((s) => s.activeTool);
+  const lang = useStudioStore((s) => s.lang);
+  const primaryColor = useStudioStore((s) => s.primaryColor);
+  const secondaryColor = useStudioStore((s) => s.secondaryColor);
+  const transparentColor = useStudioStore((s) => s.transparentColor);
+  const brushSettings = useStudioStore((s) => s.brushSettings);
+  const simplePopover = useStudioStore((s) => s.simplePopover);
+
+  const setActiveTool = useStudioStore((s) => s.setActiveTool);
+  const swapColors = useStudioStore((s) => s.swapColors);
+  const updateBrushSettings = useStudioStore((s) => s.updateBrushSettings);
+  const setSimplePopover = useStudioStore((s) => s.setSimplePopover);
+  const openRadialMenu = useStudioStore((s) => s.openRadialMenu);
+
+  if (uiMode === 'simple') {
+    return (
+      <>
+        <div className="simple-dock" id="simple-tool-dock">
+          {SIMPLE_TOOLS.map((tool) => (
+            <button
+              key={tool.id}
+              id={`simple-tool-${tool.id}`}
+              className={`tool-btn ${activeTool === tool.id ? 'active' : ''}`}
+              title={`${t(lang, tool.labelKey)} (${tool.shortcut})`}
+              onClick={() => setActiveTool(tool.id)}
+            >
+              {tool.icon}
+            </button>
+          ))}
+          <div className="toolrail-sep" style={{ width: 22 }} />
+          <button
+            className="tool-btn"
+            title="Quick Menu (Q)"
+            onClick={() => openRadialMenu(window.innerWidth / 2, window.innerHeight / 2)}
+          >
+            <CircleDot size={15} />
+          </button>
+        </div>
+
+        <div className="edge-sliders" id="simple-edge-sliders">
+          <VerticalScrub
+            value={brushSettings.size}
+            min={1}
+            max={200}
+            label={`${Math.round(brushSettings.size)}px`}
+            onChange={(v) => updateBrushSettings({ size: Math.round(v) })}
+          />
+          <VerticalScrub
+            value={brushSettings.opacity * 100}
+            min={5}
+            max={100}
+            label={`${Math.round(brushSettings.opacity * 100)}%`}
+            onChange={(v) => updateBrushSettings({ opacity: v / 100 })}
+          />
+        </div>
+
+        <div className="simple-right-pills" id="simple-right-pills">
+          <button
+            className={`icon-btn ${simplePopover === 'brush' ? 'active' : ''}`}
+            title={t(lang, 'tabBrush')}
+            onClick={() => setSimplePopover(simplePopover === 'brush' ? null : 'brush')}
+          >
+            <Sliders size={15} />
+          </button>
+          <button
+            className={`icon-btn ${simplePopover === 'layers' ? 'active' : ''}`}
+            title={t(lang, 'tabLayers')}
+            onClick={() => setSimplePopover(simplePopover === 'layers' ? null : 'layers')}
+          >
+            <Layers size={15} />
+          </button>
+          <button
+            id="simple-color-dot"
+            title={t(lang, 'tabColor')}
+            onClick={() => setSimplePopover(simplePopover === 'color' ? null : 'color')}
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: 4,
+              background: transparentColor ? 'transparent' : primaryColor,
+              boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.22)',
+            }}
+          />
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <aside className="toolrail" id="studio-tool-rail">
+      {STUDIO_GROUPS.map((group, gi) => (
+        <React.Fragment key={gi}>
+          {gi > 0 && <div className="toolrail-sep" />}
+          <div className="toolrail-grid">
+            {group.map((tool) => (
+              <button
+                key={tool.id}
+                id={`tool-${tool.id}`}
+                className={`tool-btn ${activeTool === tool.id ? 'active' : ''}`}
+                title={`${t(lang, tool.labelKey)} (${tool.shortcut})`}
+                onClick={() => setActiveTool(tool.id)}
+              >
+                {tool.icon}
+              </button>
+            ))}
+          </div>
+        </React.Fragment>
+      ))}
+
+      <div className="swatch-pair" onClick={swapColors} title="색상 전환 (X)">
+        <div className="swatch-bg" style={{ background: secondaryColor }} />
+        <div
+          className={`swatch-fg ${transparentColor ? 'transparent-active' : ''}`}
+          style={{ background: transparentColor ? undefined : primaryColor }}
+        />
+      </div>
+    </aside>
+  );
+};
