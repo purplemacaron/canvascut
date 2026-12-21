@@ -15,6 +15,7 @@ import {
   SquareDot,
   Trash2,
 } from 'lucide-react';
+import { formatShortcut } from '../data/shortcuts';
 import { t } from '../i18n/translations';
 import { useStudioStore } from '../store/useStudioStore';
 import type { BubbleStyle, SymmetryMode } from '../types/document';
@@ -53,6 +54,8 @@ export const ToolOptionsBar: React.FC = () => {
   const deleteSelectedObjects = useStudioStore((s) => s.deleteSelectedObjects);
   const setViewport = useStudioStore((s) => s.setViewport);
   const viewport = useStudioStore((s) => s.viewport);
+  const shortcuts = useStudioStore((s) => s.shortcuts);
+  const transparentShortcut = formatShortcut(shortcuts['color:transparent']);
 
   if (uiMode === 'simple') return null;
 
@@ -103,9 +106,9 @@ export const ToolOptionsBar: React.FC = () => {
           <button
             className={`chip ${transparentColor ? 'active' : ''}`}
             onClick={toggleTransparentColor}
-            title="C"
+            title={transparentShortcut}
           >
-            {t(lang, 'transparentPaint')} (C)
+            {t(lang, 'transparentPaint')}{transparentShortcut ? ` (${transparentShortcut})` : ''}
           </button>
           <div className="divider-v" />
           <label className="opt-item">

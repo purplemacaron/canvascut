@@ -2,6 +2,14 @@ import { create } from 'zustand';
 import { BRUSH_PRESETS, getBrushPreset } from '../data/brushPresets';
 import { DEFAULT_PALETTES, type PaletteCollection } from '../data/colorPalettes';
 import { buildShowcaseDocument } from '../data/showcaseTemplate';
+import {
+  CLIP_STUDIO_SHORTCUTS,
+  DEFAULT_SHORTCUTS,
+  PHOTOSHOP_SHORTCUTS,
+  SHORTCUT_ACTIONS,
+  type ShortcutActionId,
+  type ShortcutMap,
+} from '../data/shortcuts';
 import { BrushEngine } from '../engine/BrushEngine';
 import { BufferManager } from '../engine/BufferManager';
 import { createComicLayoutPreset } from '../engine/ComicEngine';
@@ -11,7 +19,7 @@ import { LiquifyEngine } from '../engine/LiquifyEngine';
 import { SelectionEngine } from '../engine/SelectionEngine';
 import { alignObjects, autoLayoutObjects, distributeObjects, performBooleanOp } from '../engine/VectorEngine';
 import { serializeDocument } from '../storage/exporters';
-import { loadProjectFromDB, saveProjectToDB } from '../storage/projectDB';
+import { loadProjectFromDB, loadSetting, saveProjectToDB, saveSetting } from '../storage/projectDB';
 import {
   createDefaultAnimation,
   createDefaultRulers,
@@ -144,6 +152,16 @@ export interface StudioState {
   // Inline text editing
   editingTextLayerId: string | null;
   editingBubbleRef: { layerId: string; bubbleId: string } | null;
+
+  // Custom Shortcuts
+  shortcuts: ShortcutMap;
+  isRecordingShortcut: boolean;
+  hydrateShortcuts: () => Promise<void>;
+  setShortcut: (actionId: ShortcutActionId, combo: string) => { replacedActionId: ShortcutActionId | null };
+  resetShortcut: (actionId: ShortcutActionId) => void;
+  applyShortcutPreset: (preset: 'default' | 'clipstudio' | 'photoshop') => void;
+  importShortcuts: (map: Partial<ShortcutMap>) => void;
+  setIsRecordingShortcut: (v: boolean) => void;
 
   // Core Actions
   bumpRender: () => void;
@@ -301,6 +319,70 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   editingTextLayerId: null,
   editingBubbleRef: null,
+
+  shortcuts: { ...DEFAULT_SHORTCUTS },
+  isRecordingShortcut: false,
+
+  hydrateShortcuts: async () => {
+    try {
+      const saved = await loadSetting<Partial<ShortcutMap>>('shortcuts');
+      if (saved && typeof saved === 'object') {
+        const merged: ShortcutMap = { ...DEFAULT_SHORTCUTS };
+        for (const a of SHORTCUT_ACTIONS) {
+          if (typeof saved[a.id] === 'string') merged[a.id] = saved[a.id]!;
+        }
+        set({ shortcuts: merged });
+      }
+    } catch {
+      // ignore read errors on fresh IndexedDB
+    }
+  },
+
+  setShortcut: (actionId, combo) => {
+    const cur = get().shortcuts;
+    let replacedActionId: ShortcutActionId | null = null;
+    const next: ShortcutMap = { ...cur };
+    if (combo) {
+      for (const a of SHORTCUT_ACTIONS) {
+        if (a.id !== actionId && next[a.id] === combo) {
+          next[a.id] = '';
+          replacedActionId = a.id;
+          break;
+        }
+      }
+    }
+    next[actionId] = combo;
+    set({ shortcuts: next });
+    void saveSetting('shortcuts', next).catch(() => {});
+    return { replacedActionId };
+  },
+
+  resetShortcut: (actionId) => {
+    const def = DEFAULT_SHORTCUTS[actionId];
+    get().setShortcut(actionId, def);
+  },
+
+  applyShortcutPreset: (preset) => {
+    const next =
+      preset === 'clipstudio'
+        ? { ...CLIP_STUDIO_SHORTCUTS }
+        : preset === 'photoshop'
+          ? { ...PHOTOSHOP_SHORTCUTS }
+          : { ...DEFAULT_SHORTCUTS };
+    set({ shortcuts: next });
+    void saveSetting('shortcuts', next).catch(() => {});
+  },
+
+  importShortcuts: (map) => {
+    const next: ShortcutMap = { ...DEFAULT_SHORTCUTS };
+    for (const a of SHORTCUT_ACTIONS) {
+      if (typeof map[a.id] === 'string') next[a.id] = map[a.id]!;
+    }
+    set({ shortcuts: next });
+    void saveSetting('shortcuts', next).catch(() => {});
+  },
+
+  setIsRecordingShortcut: (isRecordingShortcut) => set({ isRecordingShortcut }),
 
   bumpRender: () => {
     set((s) => ({ renderVersion: s.renderVersion + 1, saveStatus: 'dirty' }));

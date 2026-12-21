@@ -7,6 +7,7 @@ import {
   Film,
   FolderOpen,
   Globe,
+  Keyboard,
   Layers,
   Minimize2,
   Palette,
@@ -17,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { BRUSH_PRESETS } from '../data/brushPresets';
+import { formatShortcut } from '../data/shortcuts';
 import { t } from '../i18n/translations';
 import { useStudioStore } from '../store/useStudioStore';
 
@@ -32,6 +34,7 @@ interface CmdItem {
 export const CommandPalette: React.FC = () => {
   const show = useStudioStore((s) => s.showCommandPalette);
   const lang = useStudioStore((s) => s.lang);
+  const shortcuts = useStudioStore((s) => s.shortcuts);
   const close = () => useStudioStore.getState().setShowCommandPalette(false);
 
   const [query, setQuery] = useState('');
@@ -49,13 +52,14 @@ export const CommandPalette: React.FC = () => {
   const commands = useMemo<CmdItem[]>(() => {
     const st = useStudioStore.getState();
     const list: CmdItem[] = [
+      { id: 'shortcuts', label: lang === 'ko' ? '단축키 설정' : 'Keyboard Shortcuts', category: '설정', shortcut: formatShortcut(shortcuts['ui:shortcuts']), icon: <Keyboard size={14} />, run: () => st.setActiveModal('shortcuts') },
       { id: 'sample', label: '예제 파일 열기', category: '파일', icon: <FileImage size={14} />, run: st.loadShowcase },
-      { id: 'gallery', label: '최근 문서 / 프로젝트', category: '파일', shortcut: 'Ctrl+O', icon: <FolderOpen size={14} />, run: () => st.setActiveModal('gallery') },
-      { id: 'export', label: '내보내기', category: '파일', icon: <Download size={14} />, run: () => st.setActiveModal('export') },
-      { id: 'save', label: '저장', category: '파일', shortcut: 'Ctrl+S', icon: <Download size={14} />, run: () => void st.persistNow() },
-      { id: 'filter', label: '색보정 · 필터 (톤 커브 / HSL / 레벨 / 선화 추출)', category: '필터', icon: <SlidersHorizontal size={14} />, run: () => st.setActiveModal('filter') },
-      { id: 'undo', label: t(lang, 'undo'), category: '편집', shortcut: 'Ctrl+Z', icon: <Undo2 size={14} />, run: st.undo },
-      { id: 'mode-simple', label: '심플 모드로 전환', category: '보기', icon: <Minimize2 size={14} />, run: () => st.setUIMode('simple') },
+      { id: 'gallery', label: '최근 문서 / 프로젝트', category: '파일', shortcut: formatShortcut(shortcuts['file:open']), icon: <FolderOpen size={14} />, run: () => st.setActiveModal('gallery') },
+      { id: 'export', label: '내보내기', category: '파일', shortcut: formatShortcut(shortcuts['file:export']), icon: <Download size={14} />, run: () => st.setActiveModal('export') },
+      { id: 'save', label: '저장', category: '파일', shortcut: formatShortcut(shortcuts['file:save']), icon: <Download size={14} />, run: () => void st.persistNow() },
+      { id: 'filter', label: '색보정 · 필터 (톤 커브 / HSL / 레벨 / 선화 추출)', category: '필터', shortcut: formatShortcut(shortcuts['view:filter']), icon: <SlidersHorizontal size={14} />, run: () => st.setActiveModal('filter') },
+      { id: 'undo', label: t(lang, 'undo'), category: '편집', shortcut: formatShortcut(shortcuts['edit:undo']), icon: <Undo2 size={14} />, run: st.undo },
+      { id: 'mode-simple', label: '심플 모드로 전환', category: '보기', shortcut: formatShortcut(shortcuts['view:toggle-simple']), icon: <Minimize2 size={14} />, run: () => st.setUIMode('simple') },
       { id: 'mode-studio', label: '스튜디오 모드로 전환', category: '보기', icon: <Layers size={14} />, run: () => st.setUIMode('studio') },
       { id: 'preset-draw', label: '작업공간: 드로잉', category: '보기', icon: <Palette size={14} />, run: () => st.applyStudioPreset('illustration') },
       { id: 'preset-design', label: '작업공간: 디자인', category: '보기', icon: <Layers size={14} />, run: () => st.applyStudioPreset('design') },
@@ -82,7 +86,7 @@ export const CommandPalette: React.FC = () => {
       });
     }
     return list;
-  }, [lang, show]);
+  }, [lang, show, shortcuts]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

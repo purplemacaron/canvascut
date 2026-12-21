@@ -26,6 +26,7 @@ import {
   Waves,
   ZoomIn,
 } from 'lucide-react';
+import { formatShortcut, type ShortcutActionId } from '../data/shortcuts';
 import { t } from '../i18n/translations';
 import { useStudioStore } from '../store/useStudioStore';
 import type { ToolId } from '../types/tools';
@@ -139,26 +140,37 @@ export const ToolBar: React.FC = () => {
   const updateBrushSettings = useStudioStore((s) => s.updateBrushSettings);
   const setSimplePopover = useStudioStore((s) => s.setSimplePopover);
   const openRadialMenu = useStudioStore((s) => s.openRadialMenu);
+  const shortcuts = useStudioStore((s) => s.shortcuts);
+
+  const toolShortcutLabel = (id: ToolId, fallback: string) => {
+    const combo = shortcuts[`tool:${id}` as ShortcutActionId];
+    return formatShortcut(combo ?? fallback);
+  };
+  const radialLabel = formatShortcut(shortcuts['view:radial-menu']);
+  const swapLabel = formatShortcut(shortcuts['color:swap']);
 
   if (uiMode === 'simple') {
     return (
       <>
         <div className="simple-dock" id="simple-tool-dock">
-          {SIMPLE_TOOLS.map((tool) => (
-            <button
-              key={tool.id}
-              id={`simple-tool-${tool.id}`}
-              className={`tool-btn ${activeTool === tool.id ? 'active' : ''}`}
-              title={`${t(lang, tool.labelKey)} (${tool.shortcut})`}
-              onClick={() => setActiveTool(tool.id)}
-            >
-              {tool.icon}
-            </button>
-          ))}
+          {SIMPLE_TOOLS.map((tool) => {
+            const sc = toolShortcutLabel(tool.id, tool.shortcut);
+            return (
+              <button
+                key={tool.id}
+                id={`simple-tool-${tool.id}`}
+                className={`tool-btn ${activeTool === tool.id ? 'active' : ''}`}
+                title={sc ? `${t(lang, tool.labelKey)} (${sc})` : t(lang, tool.labelKey)}
+                onClick={() => setActiveTool(tool.id)}
+              >
+                {tool.icon}
+              </button>
+            );
+          })}
           <div className="toolrail-sep" style={{ width: 22 }} />
           <button
             className="tool-btn"
-            title="Quick Menu (Q)"
+            title={radialLabel ? `Quick Menu (${radialLabel})` : 'Quick Menu'}
             onClick={() => openRadialMenu(window.innerWidth / 2, window.innerHeight / 2)}
           >
             <CircleDot size={15} />
@@ -220,22 +232,25 @@ export const ToolBar: React.FC = () => {
         <React.Fragment key={gi}>
           {gi > 0 && <div className="toolrail-sep" />}
           <div className="toolrail-grid">
-            {group.map((tool) => (
-              <button
-                key={tool.id}
-                id={`tool-${tool.id}`}
-                className={`tool-btn ${activeTool === tool.id ? 'active' : ''}`}
-                title={`${t(lang, tool.labelKey)} (${tool.shortcut})`}
-                onClick={() => setActiveTool(tool.id)}
-              >
-                {tool.icon}
-              </button>
-            ))}
+            {group.map((tool) => {
+              const sc = toolShortcutLabel(tool.id, tool.shortcut);
+              return (
+                <button
+                  key={tool.id}
+                  id={`tool-${tool.id}`}
+                  className={`tool-btn ${activeTool === tool.id ? 'active' : ''}`}
+                  title={sc ? `${t(lang, tool.labelKey)} (${sc})` : t(lang, tool.labelKey)}
+                  onClick={() => setActiveTool(tool.id)}
+                >
+                  {tool.icon}
+                </button>
+              );
+            })}
           </div>
         </React.Fragment>
       ))}
 
-      <div className="swatch-pair" onClick={swapColors} title="색상 전환 (X)">
+      <div className="swatch-pair" onClick={swapColors} title={swapLabel ? `색상 전환 (${swapLabel})` : '색상 전환'}>
         <div className="swatch-bg" style={{ background: secondaryColor }} />
         <div
           className={`swatch-fg ${transparentColor ? 'transparent-active' : ''}`}

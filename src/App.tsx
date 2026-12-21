@@ -4,6 +4,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { ExportModal } from './components/modals/ExportModal';
 import { FilterModal } from './components/modals/FilterModal';
 import { ProjectGalleryModal } from './components/modals/ProjectGalleryModal';
+import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import { RadialMenu } from './components/RadialMenu';
 import { RightDock } from './components/RightDock';
 import { StatusBar } from './components/StatusBar';
@@ -11,15 +12,114 @@ import { TimelineDock } from './components/TimelineDock';
 import { ToolBar } from './components/ToolBar';
 import { ToolOptionsBar } from './components/ToolOptionsBar';
 import { TopBar } from './components/TopBar';
+import { eventToCombo, SHORTCUT_ACTIONS, type ShortcutActionId } from './data/shortcuts';
 import { engine, useStudioStore } from './store/useStudioStore';
+import type { ToolId } from './types/tools';
 
 export const App: React.FC = () => {
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      const isInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
-      const mod = e.ctrlKey || e.metaKey;
+    void useStudioStore.getState().hydrateShortcuts();
+
+    const executeAction = (actionId: ShortcutActionId, e: KeyboardEvent) => {
       const st = useStudioStore.getState();
+      if (actionId.startsWith('tool:')) {
+        st.setActiveTool(actionId.slice(5) as ToolId);
+        return;
+      }
+      switch (actionId) {
+        case 'brush:size-down':
+          st.updateBrushSettings({ size: Math.max(1, st.brushSettings.size - Math.max(1, Math.round(st.brushSettings.size * 0.14))) });
+          break;
+        case 'brush:size-up':
+          st.updateBrushSettings({ size: Math.min(300, st.brushSettings.size + Math.max(2, Math.round(st.brushSettings.size * 0.14))) });
+          break;
+        case 'color:swap':
+          st.swapColors();
+          break;
+        case 'color:transparent':
+          st.toggleTransparentColor();
+          break;
+        case 'edit:undo':
+          e.preventDefault();
+          st.undo();
+          break;
+        case 'edit:redo':
+        case 'edit:redo-alt':
+          e.preventDefault();
+          st.redo();
+          break;
+        case 'edit:select-all':
+          e.preventDefault();
+          engine.selection.selectAll();
+          st.bumpRender();
+          break;
+        case 'edit:deselect':
+          e.preventDefault();
+          engine.selection.clear();
+          st.bumpRender();
+          break;
+        case 'edit:invert-selection':
+          e.preventDefault();
+          engine.selection.invert();
+          st.bumpRender();
+          break;
+        case 'edit:clear':
+          if (st.selectedObjectIds.length > 0) st.deleteSelectedObjects();
+          else if (st.activeTool.startsWith('select') || st.activeTool === 'lasso' || st.activeTool === 'magic-wand') {
+            st.clearActiveLayer();
+          }
+          break;
+        case 'file:open':
+          e.preventDefault();
+          st.setActiveModal('gallery');
+          break;
+        case 'file:save':
+          e.preventDefault();
+          void st.persistNow();
+          break;
+        case 'file:export':
+          e.preventDefault();
+          st.setActiveModal('export');
+          break;
+        case 'ui:command-palette':
+          e.preventDefault();
+          st.setShowCommandPalette(!st.showCommandPalette);
+          break;
+        case 'ui:shortcuts':
+          e.preventDefault();
+          st.setActiveModal(st.activeModal === 'shortcuts' ? null : 'shortcuts');
+          break;
+        case 'view:radial-menu':
+          st.openRadialMenu(window.innerWidth / 2, window.innerHeight / 2);
+          break;
+        case 'view:toggle-simple':
+          e.preventDefault();
+          st.setUIMode(st.uiMode === 'simple' ? 'studio' : 'simple');
+          break;
+        case 'view:fit':
+          e.preventDefault();
+          st.requestFitView();
+          break;
+        case 'view:flip-h':
+          st.setViewport({ flipH: !st.viewport.flipH });
+          break;
+        case 'view:flip-v':
+          st.setViewport({ flipV: !st.viewport.flipV });
+          break;
+        case 'view:timeline':
+          e.preventDefault();
+          st.setShowTimeline(!st.showTimeline);
+          break;
+        case 'view:filter':
+          e.preventDefault();
+          st.setActiveModal('filter');
+          break;
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const st = useStudioStore.getState();
+      if (st.isRecordingShortcut) return;
 
       if (e.key === 'Escape') {
         if (st.showCommandPalette) {
@@ -36,84 +136,23 @@ export const App: React.FC = () => {
         }
       }
 
-      if (mod && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        st.setShowCommandPalette(!st.showCommandPalette);
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'o') {
-        e.preventDefault();
-        st.setActiveModal('gallery');
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        void st.persistNow();
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'z' && !isInput) {
-        e.preventDefault();
-        if (e.shiftKey) st.redo();
-        else st.undo();
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'y' && !isInput) {
-        e.preventDefault();
-        st.redo();
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'a' && !isInput) {
-        e.preventDefault();
-        engine.selection.selectAll();
-        st.bumpRender();
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'd' && !isInput) {
-        e.preventDefault();
-        engine.selection.clear();
-        st.bumpRender();
-        return;
-      }
+      const target = e.target as HTMLElement;
+      const isInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
 
-      if (isInput) return;
+      const combo = eventToCombo(e);
+      if (!combo) return;
 
-      const key = e.key.toLowerCase();
-      if (key === 'b') st.setActiveTool('brush');
-      else if (key === 'e') st.setActiveTool('eraser');
-      else if (key === 's') st.setActiveTool('smudge');
-      else if (key === 'g') st.setActiveTool('fill');
-      else if (key === 'y') st.setActiveTool('liquify');
-      else if (key === 'i') st.setActiveTool('eyedropper');
-      else if (key === 'v') st.setActiveTool('vector-select');
-      else if (key === 'a') st.setActiveTool('node-edit');
-      else if (key === 'p') st.setActiveTool('pen');
-      else if (key === 'u') st.setActiveTool('shape');
-      else if (key === 'f') st.setActiveTool('frame');
-      else if (key === 't') st.setActiveTool('text');
-      else if (key === 'k') st.setActiveTool('panel-knife');
-      else if (key === 'o') st.setActiveTool('bubble');
-      else if (key === 'm') st.setActiveTool('select-rect');
-      else if (key === 'j') st.setActiveTool('select-ellipse');
-      else if (key === 'l') st.setActiveTool('lasso');
-      else if (key === 'w') st.setActiveTool('magic-wand');
-      else if (key === 'h') st.setActiveTool('hand');
-      else if (key === 'z') st.setActiveTool('zoom');
-      else if (key === 'r') st.setActiveTool('rotate');
-      else if (key === 'x') st.swapColors();
-      else if (key === 'c') st.toggleTransparentColor();
-      else if (key === '[') st.updateBrushSettings({ size: Math.max(1, st.brushSettings.size - Math.max(1, Math.round(st.brushSettings.size * 0.14))) });
-      else if (key === ']') st.updateBrushSettings({ size: Math.min(300, st.brushSettings.size + Math.max(2, Math.round(st.brushSettings.size * 0.14))) });
-      else if (key === 'q') st.openRadialMenu(window.innerWidth / 2, window.innerHeight / 2);
-      else if (key === 'tab') {
-        e.preventDefault();
-        st.setUIMode(st.uiMode === 'simple' ? 'studio' : 'simple');
-      } else if (key === 'delete' || key === 'backspace') {
-        if (st.selectedObjectIds.length > 0) st.deleteSelectedObjects();
-        else if (st.activeTool.startsWith('select') || st.activeTool === 'lasso' || st.activeTool === 'magic-wand') {
-          st.clearActiveLayer();
-        }
+      // Match custom shortcut map (supporting backspace alias for delete clear)
+      let matched = SHORTCUT_ACTIONS.find((a) => st.shortcuts[a.id] === combo);
+      if (!matched && combo === 'backspace' && st.shortcuts['edit:clear'] === 'delete') {
+        matched = SHORTCUT_ACTIONS.find((a) => a.id === 'edit:clear');
       }
+      if (!matched) return;
+      if (isInput && !matched.allowInInput) return;
+
+      executeAction(matched.id, e);
     };
+
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
@@ -137,6 +176,7 @@ export const App: React.FC = () => {
       <FilterModal />
       <ExportModal />
       <ProjectGalleryModal />
+      <ShortcutsModal />
     </div>
   );
 };

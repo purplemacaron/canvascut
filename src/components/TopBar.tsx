@@ -8,6 +8,7 @@ import {
   Sun,
   Undo2,
 } from 'lucide-react';
+import { formatShortcut } from '../data/shortcuts';
 import { t } from '../i18n/translations';
 import { engine, useStudioStore } from '../store/useStudioStore';
 import type { StudioPreset } from '../types/tools';
@@ -32,6 +33,7 @@ export const TopBar: React.FC = () => {
   const viewport = useStudioStore((s) => s.viewport);
   const showTimeline = useStudioStore((s) => s.showTimeline);
   const historyVersion = useStudioStore((s) => s.historyVersion);
+  const shortcuts = useStudioStore((s) => s.shortcuts);
 
   const renameDocument = useStudioStore((s) => s.renameDocument);
   const undo = useStudioStore((s) => s.undo);
@@ -77,24 +79,26 @@ export const TopBar: React.FC = () => {
       title: lang === 'ko' ? '파일' : 'File',
       items: [
         { label: lang === 'ko' ? '새 문서...' : 'New...', onClick: () => setActiveModal('gallery') },
-        { label: lang === 'ko' ? '최근 문서 / 열기...' : 'Open / Recent...', shortcut: 'Ctrl+O', onClick: () => setActiveModal('gallery') },
+        { label: lang === 'ko' ? '최근 문서 / 열기...' : 'Open / Recent...', shortcut: formatShortcut(shortcuts['file:open']), onClick: () => setActiveModal('gallery') },
         { label: lang === 'ko' ? '예제 파일 열기' : 'Open Sample', onClick: () => st.loadShowcase() },
         { sep: true, label: '' },
-        { label: lang === 'ko' ? '저장' : 'Save', shortcut: 'Ctrl+S', onClick: () => void st.persistNow() },
-        { label: lang === 'ko' ? '내보내기...' : 'Export...', onClick: () => setActiveModal('export') },
+        { label: lang === 'ko' ? '저장' : 'Save', shortcut: formatShortcut(shortcuts['file:save']), onClick: () => void st.persistNow() },
+        { label: lang === 'ko' ? '내보내기...' : 'Export...', shortcut: formatShortcut(shortcuts['file:export']), onClick: () => setActiveModal('export') },
       ],
     },
     edit: {
       title: lang === 'ko' ? '편집' : 'Edit',
       items: [
-        { label: t(lang, 'undo'), shortcut: 'Ctrl+Z', disabled: !canUndo, onClick: undo },
-        { label: t(lang, 'redo'), shortcut: 'Ctrl+Y', disabled: !canRedo, onClick: redo },
+        { label: t(lang, 'undo'), shortcut: formatShortcut(shortcuts['edit:undo']), disabled: !canUndo, onClick: undo },
+        { label: t(lang, 'redo'), shortcut: formatShortcut(shortcuts['edit:redo']), disabled: !canRedo, onClick: redo },
         { sep: true, label: '' },
-        { label: t(lang, 'clear'), onClick: () => st.clearActiveLayer() },
+        { label: t(lang, 'clear'), shortcut: formatShortcut(shortcuts['edit:clear']), onClick: () => st.clearActiveLayer() },
         { sep: true, label: '' },
-        { label: t(lang, 'selectAll'), shortcut: 'Ctrl+A', onClick: () => { engine.selection.selectAll(); st.bumpRender(); } },
-        { label: t(lang, 'deselect'), shortcut: 'Ctrl+D', onClick: () => { engine.selection.clear(); st.bumpRender(); } },
-        { label: t(lang, 'invertSelection'), onClick: () => { engine.selection.invert(); st.bumpRender(); } },
+        { label: t(lang, 'selectAll'), shortcut: formatShortcut(shortcuts['edit:select-all']), onClick: () => { engine.selection.selectAll(); st.bumpRender(); } },
+        { label: t(lang, 'deselect'), shortcut: formatShortcut(shortcuts['edit:deselect']), onClick: () => { engine.selection.clear(); st.bumpRender(); } },
+        { label: t(lang, 'invertSelection'), shortcut: formatShortcut(shortcuts['edit:invert-selection']), onClick: () => { engine.selection.invert(); st.bumpRender(); } },
+        { sep: true, label: '' },
+        { label: lang === 'ko' ? '단축키 설정...' : 'Keyboard Shortcuts...', shortcut: formatShortcut(shortcuts['ui:shortcuts']), onClick: () => setActiveModal('shortcuts') },
       ],
     },
     layer: {
@@ -115,24 +119,24 @@ export const TopBar: React.FC = () => {
     filter: {
       title: lang === 'ko' ? '필터' : 'Filter',
       items: [
-        { label: lang === 'ko' ? '색보정 · 필터...' : 'Adjustments & Filters...', onClick: () => setActiveModal('filter') },
+        { label: lang === 'ko' ? '색보정 · 필터...' : 'Adjustments & Filters...', shortcut: formatShortcut(shortcuts['view:filter']), onClick: () => setActiveModal('filter') },
       ],
     },
     view: {
       title: lang === 'ko' ? '보기' : 'View',
       items: [
-        { label: t(lang, 'resetView'), onClick: requestFitView },
-        { label: t(lang, 'flipH'), onClick: () => st.setViewport({ flipH: !viewport.flipH }) },
-        { label: t(lang, 'flipV'), onClick: () => st.setViewport({ flipV: !viewport.flipV }) },
+        { label: t(lang, 'resetView'), shortcut: formatShortcut(shortcuts['view:fit']), onClick: requestFitView },
+        { label: t(lang, 'flipH'), shortcut: formatShortcut(shortcuts['view:flip-h']), onClick: () => st.setViewport({ flipH: !viewport.flipH }) },
+        { label: t(lang, 'flipV'), shortcut: formatShortcut(shortcuts['view:flip-v']), onClick: () => st.setViewport({ flipV: !viewport.flipV }) },
         { sep: true, label: '' },
         { label: t(lang, 'symmetry'), onClick: () => updateRulers((r) => ({ ...r, symmetry: { ...r.symmetry, mode: r.symmetry.mode === 'none' ? 'vertical' : 'none' } })) },
         { label: t(lang, 'perspective'), onClick: () => updateRulers((r) => ({ ...r, perspective: { ...r.perspective, mode: r.perspective.mode === 'none' ? '2pt' : 'none' } })) },
         { label: t(lang, 'grid'), onClick: () => updateRulers((r) => ({ ...r, grid: { ...r.grid, enabled: !r.grid.enabled } })) },
         { label: t(lang, 'cmykProof'), onClick: () => st.toggleCMYKProof() },
-        { label: t(lang, 'timeline'), onClick: () => setShowTimeline(!showTimeline) },
+        { label: t(lang, 'timeline'), shortcut: formatShortcut(shortcuts['view:timeline']), onClick: () => setShowTimeline(!showTimeline) },
         { sep: true, label: '' },
         { label: lang === 'ko' ? '언어 전환 (한국어 / EN)' : 'Language (KO / EN)', onClick: toggleLang },
-        { label: lang === 'ko' ? '빠른 명령 검색...' : 'Search Commands...', shortcut: 'Ctrl+K', onClick: () => setShowCommandPalette(true) },
+        { label: lang === 'ko' ? '빠른 명령 검색...' : 'Search Commands...', shortcut: formatShortcut(shortcuts['ui:command-palette']), onClick: () => setShowCommandPalette(true) },
       ],
     },
   };
@@ -234,10 +238,10 @@ export const TopBar: React.FC = () => {
 
       {/* Right: Undo/Redo, Filter, Timeline, Theme, Export */}
       <div className="topbar-group">
-        <button id="btn-undo" className="icon-btn sm" onClick={undo} disabled={!canUndo} title={`${t(lang, 'undo')} (Ctrl+Z)`}>
+        <button id="btn-undo" className="icon-btn sm" onClick={undo} disabled={!canUndo} title={shortcuts['edit:undo'] ? `${t(lang, 'undo')} (${formatShortcut(shortcuts['edit:undo'])})` : t(lang, 'undo')}>
           <Undo2 size={14} />
         </button>
-        <button id="btn-redo" className="icon-btn sm" onClick={redo} disabled={!canRedo} title={`${t(lang, 'redo')} (Ctrl+Y)`}>
+        <button id="btn-redo" className="icon-btn sm" onClick={redo} disabled={!canRedo} title={shortcuts['edit:redo'] ? `${t(lang, 'redo')} (${formatShortcut(shortcuts['edit:redo'])})` : t(lang, 'redo')}>
           <Redo2 size={14} />
         </button>
 
