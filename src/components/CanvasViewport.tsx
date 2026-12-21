@@ -459,7 +459,7 @@ export const CanvasViewport: React.FC = () => {
         strokeWidth: 4,
         text: '대사 입력',
         fontSize: 26,
-        fontFamily: "'Noto Sans KR', sans-serif",
+        fontFamily: "'Pretendard Variable', 'Pretendard', sans-serif",
         textColor: '#111317',
         vertical: false,
       };
@@ -486,7 +486,7 @@ export const CanvasViewport: React.FC = () => {
             x: pt.x,
             y: pt.y,
             fontSize: 48,
-            fontFamily: "'Noto Sans KR', sans-serif",
+            fontFamily: "'Pretendard Variable', 'Pretendard', sans-serif",
             fontWeight: 700,
             italic: false,
             color: primaryColor,

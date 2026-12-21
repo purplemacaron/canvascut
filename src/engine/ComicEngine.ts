@@ -202,7 +202,7 @@ export function drawSpeechBubbleText(ctx: CanvasRenderingContext2D, b: SpeechBub
   if (!b.text.trim()) return;
   ctx.save();
   ctx.fillStyle = b.textColor || '#111317';
-  ctx.font = `700 ${b.fontSize}px ${b.fontFamily || "'Noto Sans KR', sans-serif"}`;
+  ctx.font = `700 ${b.fontSize}px ${b.fontFamily || "'Pretendard Variable', 'Pretendard', sans-serif"}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 

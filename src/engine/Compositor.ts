@@ -15,7 +15,7 @@ export function renderTextLayer(ctx: CanvasRenderingContext2D, td: TextLayerData
   ctx.translate(td.x, td.y);
   if (td.rotation) ctx.rotate((td.rotation * Math.PI) / 180);
   const style = td.italic ? 'italic ' : '';
-  ctx.font = `${style}${td.fontWeight || 700} ${td.fontSize}px ${td.fontFamily || "'Noto Sans KR', sans-serif"}`;
+  ctx.font = `${style}${td.fontWeight || 700} ${td.fontSize}px ${td.fontFamily || "'Pretendard Variable', 'Pretendard', sans-serif"}`;
   ctx.textAlign = td.align || 'left';
   ctx.textBaseline = 'top';
   ctx.lineJoin = 'round';

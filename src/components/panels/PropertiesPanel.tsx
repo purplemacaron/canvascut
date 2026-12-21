@@ -141,6 +141,7 @@ export const PropertiesPanel: React.FC = () => {
               updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, fontFamily: e.target.value } })
             }
           >
+            <option value="'Pretendard Variable', 'Pretendard', sans-serif">Pretendard</option>
             <option value="'Noto Sans KR', sans-serif">Noto Sans KR (고딕)</option>
             <option value="'Noto Serif KR', serif">Noto Serif KR (명조)</option>
             <option value="'Inter', sans-serif">Inter (UI Sans)</option>

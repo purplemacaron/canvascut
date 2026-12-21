@@ -196,7 +196,7 @@ export function renderVectorObject(ctx: CanvasRenderingContext2D, obj: VectorObj
       }
     }
     ctx.fillStyle = '#6e7785';
-    ctx.font = "600 12px 'Inter', sans-serif";
+    ctx.font = "600 12px 'Pretendard Variable', 'Pretendard', sans-serif";
     ctx.fillText(obj.name || 'Frame', obj.x, obj.y - 7);
   }
 

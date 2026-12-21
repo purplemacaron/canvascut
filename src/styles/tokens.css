@@ -1,7 +1,7 @@
 :root {
-  --font-ui: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-serif: 'Noto Serif KR', 'Nanum Myeongjo', Georgia, serif;
-  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --font-ui: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: 'Pretendard Variable', 'Pretendard', Georgia, serif;
+  --font-mono: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
 
   --radius-xs: 2px;
   --radius-sm: 3px;
