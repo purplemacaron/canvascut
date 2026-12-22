@@ -3,7 +3,9 @@ import {
   Download,
   Film,
   Maximize2,
+  Menu,
   Moon,
+  PenTool,
   Redo2,
   SlidersHorizontal,
   Sun,
@@ -12,7 +14,7 @@ import {
 import { formatShortcut } from '../data/shortcuts';
 import { t } from '../i18n/translations';
 import { engine, useStudioStore } from '../store/useStudioStore';
-import type { StudioPreset } from '../types/tools';
+import type { CanvasSmoothingMode, StudioPreset } from '../types/tools';
 
 type MenuKey = 'file' | 'edit' | 'layer' | 'filter' | 'view';
 
@@ -24,7 +26,7 @@ interface MenuEntry {
   onClick?: () => void;
 }
 
-export const TopBar: React.FC = () => {
+export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) => {
   const doc = useStudioStore((s) => s.doc);
   const lang = useStudioStore((s) => s.lang);
   const theme = useStudioStore((s) => s.theme);
@@ -33,6 +35,9 @@ export const TopBar: React.FC = () => {
   const saveStatus = useStudioStore((s) => s.saveStatus);
   const viewport = useStudioStore((s) => s.viewport);
   const showTimeline = useStudioStore((s) => s.showTimeline);
+  const showReferenceWindow = useStudioStore((s) => s.showReferenceWindow);
+  const stylusOnly = useStudioStore((s) => s.stylusOnly);
+  const canvasSmoothing = useStudioStore((s) => s.canvasSmoothing);
   const historyVersion = useStudioStore((s) => s.historyVersion);
   const shortcuts = useStudioStore((s) => s.shortcuts);
 
@@ -46,6 +51,10 @@ export const TopBar: React.FC = () => {
   const setActiveModal = useStudioStore((s) => s.setActiveModal);
   const setShowCommandPalette = useStudioStore((s) => s.setShowCommandPalette);
   const setShowTimeline = useStudioStore((s) => s.setShowTimeline);
+  const setShowReferenceWindow = useStudioStore((s) => s.setShowReferenceWindow);
+  const setStylusOnly = useStudioStore((s) => s.setStylusOnly);
+  const setCanvasSmoothing = useStudioStore((s) => s.setCanvasSmoothing);
+  const setMobileSheet = useStudioStore((s) => s.setMobileSheet);
   const requestFitView = useStudioStore((s) => s.requestFitView);
   const updateRulers = useStudioStore((s) => s.updateRulers);
   const importImageFile = useStudioStore((s) => s.importImageFile);
@@ -77,6 +86,81 @@ export const TopBar: React.FC = () => {
   const st = useStudioStore.getState();
   const activeLayer = doc.layers.find((l) => l.id === st.activeLayerId);
 
+  const cycleSmoothing = () => {
+    const order: CanvasSmoothingMode[] = ['auto', 'smooth', 'crisp'];
+    const next = order[(order.indexOf(canvasSmoothing) + 1) % order.length];
+    setCanvasSmoothing(next);
+    st.showToast(`${t(lang, 'displayAA')}: ${next === 'auto' ? t(lang, 'smoothAuto') : next === 'smooth' ? t(lang, 'smoothOn') : t(lang, 'smoothOff')}`);
+  };
+
+  if (isMobile) {
+    return (
+      <header className="topbar topbar-mobile" id="studio-topbar">
+        <div className="topbar-group">
+          <button
+            id="btn-mobile-menu"
+            className="icon-btn"
+            onClick={() => setMobileSheet('menu')}
+            aria-label="Menu"
+          >
+            <Menu size={18} />
+          </button>
+          <div className="brand-mark" style={{ paddingRight: 2 }}>
+            <img src="./logo.png" alt="CanvasCut" className="brand-icon" />
+            <span>CanvasCut</span>
+          </div>
+        </div>
+
+        <div className="topbar-group" style={{ gap: 2 }}>
+          <button id="btn-undo" className="icon-btn mobile-top-btn" onClick={undo} disabled={!canUndo} aria-label="Undo">
+            <Undo2 size={17} />
+          </button>
+          <button id="btn-redo" className="icon-btn mobile-top-btn" onClick={redo} disabled={!canRedo} aria-label="Redo">
+            <Redo2 size={17} />
+          </button>
+          <button
+            id="btn-mobile-stylus"
+            className={`icon-btn mobile-top-btn ${stylusOnly ? 'active' : ''}`}
+            onClick={() => {
+              const next = !stylusOnly;
+              setStylusOnly(next);
+              st.showToast(next ? (lang === 'ko' ? '펜 전용 켜짐' : 'Stylus only ON') : (lang === 'ko' ? '손가락 그리기 켜짐' : 'Touch draw ON'));
+            }}
+            title={t(lang, 'stylusOnly')}
+            aria-label="Stylus only"
+          >
+            <PenTool size={16} />
+          </button>
+          <button
+            id="btn-canvas-resize"
+            className="icon-btn mobile-top-btn"
+            onClick={() => setActiveModal('resize')}
+            title={t(lang, 'canvasResizeTitle')}
+            aria-label="Resize canvas"
+          >
+            <Maximize2 size={16} />
+          </button>
+          <button
+            id="btn-export"
+            className="icon-btn mobile-top-btn primary-icon"
+            onClick={() => setActiveModal('export')}
+            title={t(lang, 'export')}
+            aria-label="Export"
+          >
+            <Download size={16} />
+          </button>
+        </div>
+      </header>
+    );
+  }
+
+  const smoothingLabel =
+    canvasSmoothing === 'auto'
+      ? t(lang, 'smoothAuto')
+      : canvasSmoothing === 'smooth'
+        ? t(lang, 'smoothOn')
+        : t(lang, 'smoothOff');
+
   const menus: Record<MenuKey, { title: string; items: MenuEntry[] }> = {
     file: {
       title: lang === 'ko' ? '파일' : 'File',
@@ -97,6 +181,10 @@ export const TopBar: React.FC = () => {
       items: [
         { label: t(lang, 'undo'), shortcut: formatShortcut(shortcuts['edit:undo']), disabled: !canUndo, onClick: undo },
         { label: t(lang, 'redo'), shortcut: formatShortcut(shortcuts['edit:redo']), disabled: !canRedo, onClick: redo },
+        { sep: true, label: '' },
+        { label: t(lang, 'copy'), shortcut: formatShortcut(shortcuts['edit:copy']), onClick: () => st.copySelection() },
+        { label: t(lang, 'cut'), shortcut: formatShortcut(shortcuts['edit:cut']), onClick: () => st.cutSelection() },
+        { label: t(lang, 'paste'), shortcut: formatShortcut(shortcuts['edit:paste']), onClick: () => st.pasteClipboard() },
         { sep: true, label: '' },
         { label: t(lang, 'clear'), shortcut: formatShortcut(shortcuts['edit:clear']), onClick: () => st.clearActiveLayer() },
         { sep: true, label: '' },
@@ -120,6 +208,7 @@ export const TopBar: React.FC = () => {
         { sep: true, label: '' },
         { label: t(lang, 'duplicate'), disabled: !activeLayer, onClick: () => activeLayer && st.duplicateLayer(activeLayer.id) },
         { label: t(lang, 'mergeDown'), disabled: !activeLayer, onClick: () => activeLayer && st.mergeLayerDown(activeLayer.id) },
+        { label: t(lang, 'mergeVisible'), onClick: () => st.mergeVisibleLayers() },
       ],
     },
     filter: {
@@ -134,6 +223,10 @@ export const TopBar: React.FC = () => {
         { label: t(lang, 'resetView'), shortcut: formatShortcut(shortcuts['view:fit']), onClick: requestFitView },
         { label: t(lang, 'flipH'), shortcut: formatShortcut(shortcuts['view:flip-h']), onClick: () => st.setViewport({ flipH: !viewport.flipH }) },
         { label: t(lang, 'flipV'), shortcut: formatShortcut(shortcuts['view:flip-v']), onClick: () => st.setViewport({ flipV: !viewport.flipV }) },
+        { sep: true, label: '' },
+        { label: `${t(lang, 'displayAA')}: ${smoothingLabel}`, onClick: cycleSmoothing },
+        { label: `${t(lang, 'referenceWindow')}${showReferenceWindow ? ' ✓' : ''}`, shortcut: formatShortcut(shortcuts['view:reference']), onClick: () => setShowReferenceWindow(!showReferenceWindow) },
+        { label: `${t(lang, 'stylusOnly')}${stylusOnly ? ' ✓' : ''}`, onClick: () => setStylusOnly(!stylusOnly) },
         { sep: true, label: '' },
         { label: t(lang, 'symmetry'), onClick: () => updateRulers((r) => ({ ...r, symmetry: { ...r.symmetry, mode: r.symmetry.mode === 'none' ? 'vertical' : 'none' } })) },
         { label: t(lang, 'perspective'), onClick: () => updateRulers((r) => ({ ...r, perspective: { ...r.perspective, mode: r.perspective.mode === 'none' ? '2pt' : 'none' } })) },

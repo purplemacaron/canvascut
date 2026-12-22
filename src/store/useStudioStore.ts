@@ -21,6 +21,7 @@ import { SelectionEngine } from '../engine/SelectionEngine';
 import {
   getAnchorOffset,
   getComicPanelBounds,
+  getRasterContentBounds,
   moveComicPanel,
   resizeImageCanvas,
   type Anchor9,
@@ -47,8 +48,12 @@ import {
 import type {
   ActiveModal,
   BrushSettings,
+  CanvasSmoothingMode,
+  GradientColorMode,
+  GradientKind,
   Lang,
   LiquifyMode,
+  MobileSheetId,
   RightPanelTab,
   ShapeCreationKind,
   SmartGuide,
@@ -60,6 +65,14 @@ import type {
 } from '../types/tools';
 
 // Singleton headless engine instances so canvas rendering never blocks React state
+export interface StudioClipboard {
+  kind: 'raster' | 'vector';
+  canvas?: HTMLCanvasElement;
+  x?: number;
+  y?: number;
+  vectorObj?: VectorObject;
+}
+
 export const engine = {
   buffers: new BufferManager(),
   compositor: null as unknown as Compositor,
@@ -68,6 +81,7 @@ export const engine = {
   selection: new SelectionEngine(1600, 1200),
   history: new HistoryManager(),
   timelapse: new TimelapseRecorder(),
+  clipboard: null as StudioClipboard | null,
 };
 engine.compositor = new Compositor(engine.buffers);
 
@@ -123,6 +137,15 @@ export interface StudioState {
   fillTolerance: number;
   fillExpand: number;
   fillSampleAll: boolean;
+  fillAntiAlias: boolean;
+  fillCloseGap: number;
+  selectionAntiAlias: boolean;
+  selectionFeather: number;
+  gradientKind: GradientKind;
+  gradientColorMode: GradientColorMode;
+  straightLineBrush: boolean;
+  stylusOnly: boolean;
+  canvasSmoothing: CanvasSmoothingMode;
   comicGutter: number;
 
   // Color
@@ -155,6 +178,11 @@ export interface StudioState {
   showRadialMenu: boolean;
   radialPos: { x: number; y: number };
   showCommandPalette: boolean;
+  showReferenceWindow: boolean;
+  referenceImageUrl: string | null;
+  mobileSheet: MobileSheetId;
+  showMobileSliders: boolean;
+  toastMessage: { id: number; text: string } | null;
   activeModal: ActiveModal;
   simplePopover: null | 'color' | 'brush' | 'layers';
   saveStatus: 'saved' | 'saving' | 'dirty';
@@ -185,7 +213,12 @@ export interface StudioState {
   setLiquifyStrength: (s: number) => void;
   setShapeKind: (kind: ShapeCreationKind) => void;
   setBubbleStyle: (style: BubbleStyle) => void;
-  setFillOptions: (patch: Partial<{ fillTolerance: number; fillExpand: number; fillSampleAll: boolean }>) => void;
+  setFillOptions: (patch: Partial<{ fillTolerance: number; fillExpand: number; fillSampleAll: boolean; fillAntiAlias: boolean; fillCloseGap: number }>) => void;
+  setSelectionOptions: (patch: Partial<{ selectionAntiAlias: boolean; selectionFeather: number }>) => void;
+  setGradientOptions: (patch: Partial<{ gradientKind: GradientKind; gradientColorMode: GradientColorMode }>) => void;
+  setStraightLineBrush: (v: boolean) => void;
+  setStylusOnly: (v: boolean) => void;
+  setCanvasSmoothing: (m: CanvasSmoothingMode) => void;
   setComicGutter: (gutter: number) => void;
   setLinkComicGutters: (link: boolean) => void;
   setResizingCanvasFrame: (active: boolean) => void;
@@ -209,6 +242,11 @@ export interface StudioState {
   openRadialMenu: (x: number, y: number) => void;
   closeRadialMenu: () => void;
   setShowCommandPalette: (show: boolean) => void;
+  setShowReferenceWindow: (show: boolean) => void;
+  setReferenceImageUrl: (url: string | null) => void;
+  setMobileSheet: (sheet: MobileSheetId) => void;
+  setShowMobileSliders: (show: boolean) => void;
+  showToast: (text: string) => void;
   setActiveModal: (modal: ActiveModal) => void;
   setSimplePopover: (pop: null | 'color' | 'brush' | 'layers') => void;
   setHasDrawn: (v: boolean) => void;
@@ -238,6 +276,11 @@ export interface StudioState {
   deleteLayer: (id: string) => void;
   duplicateLayer: (id: string) => void;
   mergeLayerDown: (id: string) => void;
+  mergeVisibleLayers: () => void;
+  moveLayerStep: (id: string, dir: 'up' | 'down') => void;
+  copySelection: () => void;
+  cutSelection: () => void;
+  pasteClipboard: () => void;
   clearActiveLayer: () => void;
   fillActiveSelection: () => void;
   reorderLayer: (fromId: string, toId: string) => void;
@@ -295,6 +338,7 @@ export interface StudioState {
 const initialDoc = createBlankDocument('무제 일러스트', 1600, 1200, 300, '#ffffff');
 const initialActiveId = initialDoc.layers[initialDoc.layers.length - 1].id;
 
+let toastTimer: number | null = null;
 let autosaveTimer: number | null = null;
 function scheduleAutosave(getState: () => StudioState): void {
   if (autosaveTimer !== null) window.clearTimeout(autosaveTimer);
@@ -320,6 +364,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   fillTolerance: 28,
   fillExpand: 1,
   fillSampleAll: true,
+  fillAntiAlias: true,
+  fillCloseGap: 0,
+  selectionAntiAlias: true,
+  selectionFeather: 0,
+  gradientKind: 'linear',
+  gradientColorMode: 'fg-bg',
+  straightLineBrush: false,
+  stylusOnly: false,
+  canvasSmoothing: 'auto',
   comicGutter: 20,
 
   primaryColor: '#1a1f29',
@@ -348,6 +401,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   showRadialMenu: false,
   radialPos: { x: 400, y: 300 },
   showCommandPalette: false,
+  showReferenceWindow: false,
+  referenceImageUrl: null,
+  mobileSheet: null,
+  showMobileSliders: true,
+  toastMessage: null,
   activeModal: null,
   simplePopover: null,
   saveStatus: 'saved',
@@ -472,6 +530,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setShapeKind: (shapeKind) => set({ shapeKind }),
   setBubbleStyle: (bubbleStyle) => set({ bubbleStyle }),
   setFillOptions: (patch) => set(patch),
+  setSelectionOptions: (patch) => set(patch),
+  setGradientOptions: (patch) => set(patch),
+  setStraightLineBrush: (straightLineBrush) => set({ straightLineBrush }),
+  setStylusOnly: (stylusOnly) => set({ stylusOnly }),
+  setCanvasSmoothing: (canvasSmoothing) => set({ canvasSmoothing }),
   setComicGutter: (comicGutter) => set({ comicGutter }),
   setLinkComicGutters: (linkComicGutters) => set({ linkComicGutters }),
   setResizingCanvasFrame: (resizingCanvasFrame) => set({ resizingCanvasFrame }),
@@ -527,6 +590,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         renderVersion: s.renderVersion + 1,
       };
     });
+    if (preset === 'animation') {
+      requestAnimationFrame(() => get().requestFitView());
+    }
   },
 
   toggleTheme: () => {
@@ -537,7 +603,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   toggleLang: () => set((s) => ({ lang: s.lang === 'ko' ? 'en' : 'ko' })),
   setActiveRightTab: (activeRightTab) => set({ activeRightTab }),
-  setShowTimeline: (showTimeline) =>
+  setShowTimeline: (showTimeline) => {
     set((s) => {
       if (!showTimeline) return { showTimeline: false };
       let layers = s.doc.layers;
@@ -555,10 +621,24 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         doc: { ...s.doc, layers, animation: { ...s.doc.animation, enabled: true } },
         renderVersion: s.renderVersion + 1,
       };
-    }),
+    });
+    requestAnimationFrame(() => get().requestFitView());
+  },
   openRadialMenu: (x, y) => set({ showRadialMenu: true, radialPos: { x, y } }),
   closeRadialMenu: () => set({ showRadialMenu: false }),
   setShowCommandPalette: (showCommandPalette) => set({ showCommandPalette }),
+  setShowReferenceWindow: (showReferenceWindow) => set({ showReferenceWindow }),
+  setReferenceImageUrl: (referenceImageUrl) => set({ referenceImageUrl }),
+  setMobileSheet: (mobileSheet) => set({ mobileSheet }),
+  setShowMobileSliders: (showMobileSliders) => set({ showMobileSliders }),
+  showToast: (text) => {
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    set({ toastMessage: { id: Date.now(), text } });
+    toastTimer = window.setTimeout(() => {
+      set({ toastMessage: null });
+      toastTimer = null;
+    }, 1600);
+  },
   setActiveModal: (activeModal) => set({ activeModal }),
   setSimplePopover: (simplePopover) => set({ simplePopover }),
   setHasDrawn: (hasDrawn) => set({ hasDrawn }),
@@ -1047,6 +1127,134 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     layers.splice(idx - 1, 2, merged);
     get().updateDoc((d) => ({ ...d, layers }), '레이어 병합');
     set({ activeLayerId: merged.id });
+  },
+
+  mergeVisibleLayers: () => {
+    const { doc, lang, showToast } = get();
+    const visible = doc.layers.filter((l) => l.visible && l.type !== 'folder');
+    if (visible.length === 0) return;
+    const merged = createLayer('raster', lang === 'ko' ? '표시 병합 레이어' : 'Merged Visible', {
+      visible: true,
+      opacity: 1,
+      blendMode: 'source-over',
+    });
+    const rendered = engine.compositor.render(
+      { ...doc, backgroundColor: 'transparent' },
+      { transparentBg: true, includeChecker: false, showOnionSkin: false }
+    );
+    const buf = engine.buffers.getOrCreate(merged.id, doc.width, doc.height);
+    buf.getContext('2d')?.drawImage(rendered, 0, 0);
+    get().updateDoc((d) => ({ ...d, layers: [...d.layers, merged] }), '표시 레이어 병합');
+    set({ activeLayerId: merged.id, editingMaskLayerId: null });
+    showToast(lang === 'ko' ? '표시 레이어를 병합했습니다' : 'Merged visible layers');
+  },
+
+  moveLayerStep: (id, dir) => {
+    const { doc } = get();
+    const idx = doc.layers.findIndex((l) => l.id === id);
+    if (idx === -1) return;
+    const target = dir === 'up' ? idx + 1 : idx - 1;
+    if (target < 0 || target >= doc.layers.length) return;
+    const layers = [...doc.layers];
+    const [item] = layers.splice(idx, 1);
+    layers.splice(target, 0, item);
+    get().updateDoc((d) => ({ ...d, layers }), dir === 'up' ? '레이어 위로 이동' : '레이어 아래로 이동');
+  },
+
+  copySelection: () => {
+    const { doc, activeLayerId, selectedObjectIds, editingMaskLayerId, lang, showToast } = get();
+    const layer = doc.layers.find((l) => l.id === activeLayerId);
+    if (!layer) return;
+
+    if (layer.type === 'vector' && selectedObjectIds.length > 0 && layer.vectorObjects) {
+      const obj = layer.vectorObjects.find((o) => o.id === selectedObjectIds[0]);
+      if (obj) {
+        engine.clipboard = { kind: 'vector', vectorObj: structuredClone(obj) };
+        showToast(lang === 'ko' ? '오브젝트를 복사했습니다' : 'Copied object');
+      }
+      return;
+    }
+
+    if (layer.type !== 'raster') {
+      showToast(lang === 'ko' ? '래스터 또는 벡터 객체를 선택하세요' : 'Select a raster or vector layer');
+      return;
+    }
+
+    const isMask = editingMaskLayerId === layer.id;
+    const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, isMask);
+    const buf = engine.buffers.get(key);
+    if (!buf) return;
+
+    const tmp = document.createElement('canvas');
+    tmp.width = buf.width;
+    tmp.height = buf.height;
+    const tctx = tmp.getContext('2d');
+    if (!tctx) return;
+    tctx.drawImage(buf, 0, 0);
+    if (engine.selection.active) {
+      tctx.globalCompositeOperation = 'destination-in';
+      tctx.drawImage(engine.selection.maskCanvas, 0, 0);
+      tctx.globalCompositeOperation = 'source-over';
+    }
+    const b = getRasterContentBounds(tmp);
+    if (!b) {
+      showToast(lang === 'ko' ? '복사할 내용이 없습니다' : 'Nothing to copy');
+      return;
+    }
+    const crop = document.createElement('canvas');
+    crop.width = b.width;
+    crop.height = b.height;
+    crop.getContext('2d')?.drawImage(tmp, b.x, b.y, b.width, b.height, 0, 0, b.width, b.height);
+    engine.clipboard = { kind: 'raster', canvas: crop, x: b.x, y: b.y };
+    showToast(lang === 'ko' ? '복사했습니다' : 'Copied selection');
+  },
+
+  cutSelection: () => {
+    const { doc, activeLayerId, selectedObjectIds, lang, showToast } = get();
+    const layer = doc.layers.find((l) => l.id === activeLayerId);
+    if (!layer || layer.locked) {
+      showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
+      return;
+    }
+    get().copySelection();
+    if (!engine.clipboard) return;
+    if (layer.type === 'vector' && selectedObjectIds.length > 0) {
+      get().deleteSelectedObjects();
+      showToast(lang === 'ko' ? '잘라냈습니다' : 'Cut object');
+    } else if (layer.type === 'raster') {
+      get().clearActiveLayer();
+      showToast(lang === 'ko' ? '잘라냈습니다' : 'Cut selection');
+    }
+  },
+
+  pasteClipboard: () => {
+    const clip = engine.clipboard;
+    const { doc, lang, showToast } = get();
+    if (!clip) {
+      showToast(lang === 'ko' ? '클립보드가 비어 있습니다' : 'Clipboard is empty');
+      return;
+    }
+    if (clip.kind === 'vector' && clip.vectorObj) {
+      const moved = moveVectorObject(structuredClone(clip.vectorObj), 24, 24);
+      moved.id = uid('vec');
+      moved.name = `${moved.name} 복사`;
+      get().addVectorObject(moved);
+      get().setActiveTool('vector-select');
+      showToast(lang === 'ko' ? '붙여넣었습니다' : 'Pasted');
+      return;
+    }
+    if (clip.kind === 'raster' && clip.canvas) {
+      const layer = get().addLayer('raster', lang === 'ko' ? '붙여넣은 레이어' : 'Pasted Layer');
+      const buf = engine.buffers.getOrCreate(layer.id, doc.width, doc.height);
+      const px = Math.min(doc.width - 20, Math.max(0, (clip.x ?? 0) + 20));
+      const py = Math.min(doc.height - 20, Math.max(0, (clip.y ?? 0) + 20));
+      buf.getContext('2d')?.drawImage(clip.canvas, px, py);
+      engine.selection.clear();
+      set({ activeLayerId: layer.id, activeTool: 'vector-select' });
+      get().bumpRender();
+      requestAnimationFrame(() => get().triggerRasterTransform());
+      showToast(lang === 'ko' ? '붙여넣었습니다' : 'Pasted');
+    }
   },
 
   clearActiveLayer: () => {

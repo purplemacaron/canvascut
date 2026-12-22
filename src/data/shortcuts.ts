@@ -5,6 +5,7 @@ export type ShortcutActionId =
   | 'tool:eraser'
   | 'tool:smudge'
   | 'tool:fill'
+  | 'tool:gradient'
   | 'tool:liquify'
   | 'tool:eyedropper'
   | 'tool:vector-select'
@@ -30,6 +31,9 @@ export type ShortcutActionId =
   | 'edit:undo'
   | 'edit:redo'
   | 'edit:redo-alt'
+  | 'edit:copy'
+  | 'edit:cut'
+  | 'edit:paste'
   | 'edit:select-all'
   | 'edit:deselect'
   | 'edit:invert-selection'
@@ -46,6 +50,7 @@ export type ShortcutActionId =
   | 'view:flip-v'
   | 'view:timeline'
   | 'view:filter'
+  | 'view:reference'
   | 'canvas:resize';
 
 export type ShortcutMap = Record<ShortcutActionId, string>;
@@ -60,11 +65,12 @@ export interface ShortcutActionDef {
 }
 
 export const SHORTCUT_ACTIONS: ShortcutActionDef[] = [
-  // Tools (22)
+  // Tools (23)
   { id: 'tool:brush', category: 'tool', labelKo: '브러시', labelEn: 'Brush', defaultKey: 'b' },
   { id: 'tool:eraser', category: 'tool', labelKo: '지우개', labelEn: 'Eraser', defaultKey: 'e' },
   { id: 'tool:smudge', category: 'tool', labelKo: '스머지', labelEn: 'Smudge', defaultKey: 's' },
   { id: 'tool:fill', category: 'tool', labelKo: '채우기', labelEn: 'Paint Bucket', defaultKey: 'g' },
+  { id: 'tool:gradient', category: 'tool', labelKo: '그라데이션', labelEn: 'Gradient', defaultKey: 'shift+g' },
   { id: 'tool:liquify', category: 'tool', labelKo: '리퀴파이', labelEn: 'Liquify', defaultKey: 'y' },
   { id: 'tool:eyedropper', category: 'tool', labelKo: '스포이드', labelEn: 'Eyedropper', defaultKey: 'i' },
   { id: 'tool:vector-select', category: 'tool', labelKo: '선택 · 크기 조절', labelEn: 'Select & Resize', defaultKey: 'v' },
@@ -90,10 +96,13 @@ export const SHORTCUT_ACTIONS: ShortcutActionDef[] = [
   { id: 'color:swap', category: 'brush', labelKo: '전경/배경색 전환', labelEn: 'Swap Colors', defaultKey: 'x' },
   { id: 'color:transparent', category: 'brush', labelKo: '투명색 페인팅', labelEn: 'Transparent Paint', defaultKey: 'c' },
 
-  // Edit & Selection (8)
+  // Edit & Selection (11)
   { id: 'edit:undo', category: 'edit', labelKo: '실행 취소', labelEn: 'Undo', defaultKey: 'mod+z' },
   { id: 'edit:redo', category: 'edit', labelKo: '다시 실행', labelEn: 'Redo', defaultKey: 'mod+y' },
   { id: 'edit:redo-alt', category: 'edit', labelKo: '다시 실행 (보조)', labelEn: 'Redo (Alt)', defaultKey: 'mod+shift+z' },
+  { id: 'edit:copy', category: 'edit', labelKo: '복사', labelEn: 'Copy', defaultKey: 'mod+c' },
+  { id: 'edit:cut', category: 'edit', labelKo: '잘라내기', labelEn: 'Cut', defaultKey: 'mod+x' },
+  { id: 'edit:paste', category: 'edit', labelKo: '붙여넣기', labelEn: 'Paste', defaultKey: 'mod+v' },
   { id: 'edit:select-all', category: 'edit', labelKo: '전체 선택', labelEn: 'Select All', defaultKey: 'mod+a' },
   { id: 'edit:deselect', category: 'edit', labelKo: '선택 해제', labelEn: 'Deselect', defaultKey: 'mod+d' },
   { id: 'edit:invert-selection', category: 'edit', labelKo: '선택 반전', labelEn: 'Invert Selection', defaultKey: 'mod+shift+i' },
@@ -107,7 +116,7 @@ export const SHORTCUT_ACTIONS: ShortcutActionDef[] = [
   { id: 'ui:command-palette', category: 'file', labelKo: '빠른 명령 검색', labelEn: 'Command Palette', defaultKey: 'mod+k', allowInInput: true },
   { id: 'ui:shortcuts', category: 'file', labelKo: '단축키 설정', labelEn: 'Keyboard Shortcuts', defaultKey: 'mod+,', allowInInput: true },
 
-  // View & Workspace (7)
+  // View & Workspace (8)
   { id: 'view:radial-menu', category: 'view', labelKo: '퀵 방사형 메뉴', labelEn: 'Radial Menu', defaultKey: 'q' },
   { id: 'view:toggle-simple', category: 'view', labelKo: '심플 / 스튜디오 전환', labelEn: 'Toggle Simple Mode', defaultKey: 'tab' },
   { id: 'view:fit', category: 'view', labelKo: '화면 맞춤', labelEn: 'Fit to Screen', defaultKey: 'mod+0' },
@@ -115,6 +124,7 @@ export const SHORTCUT_ACTIONS: ShortcutActionDef[] = [
   { id: 'view:flip-v', category: 'view', labelKo: '상하 반전', labelEn: 'Flip Vertical', defaultKey: 'shift+v' },
   { id: 'view:timeline', category: 'view', labelKo: '타임라인 토글', labelEn: 'Toggle Timeline', defaultKey: 'alt+t' },
   { id: 'view:filter', category: 'view', labelKo: '색보정 · 필터', labelEn: 'Adjustments & Filters', defaultKey: 'mod+shift+f' },
+  { id: 'view:reference', category: 'view', labelKo: '참고 자료 창', labelEn: 'Reference Window', defaultKey: 'alt+r' },
 ];
 
 export const DEFAULT_SHORTCUTS: ShortcutMap = SHORTCUT_ACTIONS.reduce((acc, a) => {
@@ -129,6 +139,7 @@ export const CLIP_STUDIO_SHORTCUTS: ShortcutMap = {
   'tool:shape': 'shift+u',
   'tool:smudge': 'j',
   'tool:liquify': 'y',
+  'tool:gradient': 'shift+g',
   'tool:panel-knife': 'k',
   'tool:vector-select': 'o',
   'tool:bubble': 'shift+t',
@@ -144,6 +155,7 @@ export const PHOTOSHOP_SHORTCUTS: ShortcutMap = {
   'tool:smudge': 'r',
   'tool:rotate': 'shift+r',
   'tool:fill': 'g',
+  'tool:gradient': 'shift+g',
   'tool:eyedropper': 'i',
   'tool:vector-select': 'v',
   'tool:node-edit': 'a',

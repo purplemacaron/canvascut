@@ -104,8 +104,8 @@ export const ColorPanel: React.FC = () => {
     const canvas = wheelRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const x = (e.clientX - rect.left) * (156 / Math.max(1, rect.width));
+    const y = (e.clientY - rect.top) * (156 / Math.max(1, rect.height));
     const cx = 78;
     const cy = 78;
     const dx = x - cx;
@@ -118,7 +118,7 @@ export const ColorPanel: React.FC = () => {
 
     if (start) {
       e.currentTarget.setPointerCapture(e.pointerId);
-      if (d >= innerR - 3 && d <= 77) dragMode.current = 'hue';
+      if (d >= innerR - 4 && d <= 78) dragMode.current = 'hue';
       else if (x >= sqX - 6 && x <= sqX + sq + 6 && y >= sqY - 6 && y <= sqY + sq + 6) dragMode.current = 'sv';
       else dragMode.current = 'none';
     }
@@ -170,12 +170,13 @@ export const ColorPanel: React.FC = () => {
           ref={wheelRef}
           width={156}
           height={156}
-          style={{ width: 156, height: 156, cursor: 'crosshair' }}
+          style={{ width: 156, height: 156, cursor: 'crosshair', touchAction: 'none' }}
           onPointerDown={(e) => handleWheelPointer(e, true)}
           onPointerMove={(e) => {
-            if (e.buttons === 1) handleWheelPointer(e, false);
+            if (dragMode.current !== 'none') handleWheelPointer(e, false);
           }}
           onPointerUp={() => { dragMode.current = 'none'; }}
+          onPointerCancel={() => { dragMode.current = 'none'; }}
         />
       </div>
 

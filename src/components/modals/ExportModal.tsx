@@ -138,10 +138,13 @@ export const ExportModal: React.FC = () => {
                   disabled={busy}
                   onClick={() =>
                     runTask(async () => {
+                      const scale = Math.min(1, 1280 / doc.width, 720 / doc.height);
+                      const vw = Math.max(2, Math.round((doc.width * scale) / 2) * 2);
+                      const vh = Math.max(2, Math.round((doc.height * scale) / 2) * 2);
                       const urls = Array.from({ length: doc.animation.frameCount }, (_, f) =>
-                        engine.compositor.renderFrameThumbnail(doc, f, 640, 480)
+                        engine.compositor.renderFrameThumbnail(doc, f, vw, vh)
                       );
-                      await exportFramesToWebM(urls, 640, 480, doc.animation.fps, doc.name);
+                      await exportFramesToWebM(urls, vw, vh, doc.animation.fps, doc.name);
                     }, 'WebM 저장 완료')
                   }
                 >

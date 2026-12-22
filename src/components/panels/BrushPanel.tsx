@@ -124,6 +124,21 @@ export const BrushPanel: React.FC = () => {
           <input type="range" className="slider" min={0} max={1} step={0.05} value={brushSettings.scatter} onChange={(e) => updateBrushSettings({ scatter: Number(e.target.value) })} />
         </div>
 
+        <div className="slider-row" style={{ marginTop: 2 }}>
+          <div className="slider-row-head"><span>{t(lang, 'antiAliasing')}</span></div>
+          <div className="prop-grid-4">
+            {(['none', 'weak', 'medium', 'strong'] as const).map((lvl) => (
+              <button
+                key={lvl}
+                className={`chip ${brushSettings.antiAliasing === lvl ? 'active' : ''}`}
+                onClick={() => updateBrushSettings({ antiAliasing: lvl })}
+              >
+                {lvl === 'none' ? t(lang, 'aaNone') : lvl === 'weak' ? t(lang, 'aaWeak') : lvl === 'medium' ? t(lang, 'aaMedium') : t(lang, 'aaStrong')}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="prop-grid-2" style={{ marginTop: 4 }}>
           <button
             className={`chip ${brushSettings.pressureSize ? 'active' : ''}`}

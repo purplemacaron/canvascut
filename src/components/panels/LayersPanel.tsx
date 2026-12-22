@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Copy,
   Eye,
   EyeOff,
@@ -10,6 +12,7 @@ import {
   Lock,
   Merge,
   MessageSquare,
+  Pencil,
   Plus,
   Scissors,
   SlidersHorizontal,
@@ -65,6 +68,8 @@ export const LayersPanel: React.FC = () => {
   const deleteLayer = useStudioStore((s) => s.deleteLayer);
   const duplicateLayer = useStudioStore((s) => s.duplicateLayer);
   const mergeLayerDown = useStudioStore((s) => s.mergeLayerDown);
+  const mergeVisibleLayers = useStudioStore((s) => s.mergeVisibleLayers);
+  const moveLayerStep = useStudioStore((s) => s.moveLayerStep);
   const reorderLayer = useStudioStore((s) => s.reorderLayer);
   const updateLayer = useStudioStore((s) => s.updateLayer);
   const setBackgroundColor = useStudioStore((s) => s.setBackgroundColor);
@@ -83,6 +88,7 @@ export const LayersPanel: React.FC = () => {
   };
 
   const activeLayer = doc.layers.find((l) => l.id === activeLayerId);
+  const activeIdx = doc.layers.findIndex((l) => l.id === activeLayerId);
   const reversedLayers = [...doc.layers].reverse();
 
   return (
@@ -181,25 +187,64 @@ export const LayersPanel: React.FC = () => {
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, flexWrap: 'wrap' }}>
         <button className="btn sm primary" id="btn-add-layer-menu" onClick={() => setShowAddMenu((v) => !v)}>
           <Plus size={12} />
           {lang === 'ko' ? '새 레이어' : 'New Layer'}
         </button>
-        <div style={{ display: 'flex', gap: 2 }}>
+        <div style={{ display: 'flex', gap: 1 }}>
+          <button
+            id="btn-layer-up"
+            className="icon-btn sm"
+            title={t(lang, 'moveLayerUp')}
+            disabled={!activeLayer || activeIdx >= doc.layers.length - 1}
+            onClick={() => activeLayer && moveLayerStep(activeLayer.id, 'up')}
+          >
+            <ChevronUp size={14} />
+          </button>
+          <button
+            id="btn-layer-down"
+            className="icon-btn sm"
+            title={t(lang, 'moveLayerDown')}
+            disabled={!activeLayer || activeIdx <= 0}
+            onClick={() => activeLayer && moveLayerStep(activeLayer.id, 'down')}
+          >
+            <ChevronDown size={14} />
+          </button>
+          <button
+            id="btn-layer-rename"
+            className="icon-btn sm"
+            title={t(lang, 'renameLayer')}
+            disabled={!activeLayer}
+            onClick={() => {
+              if (!activeLayer) return;
+              setRenamingId(activeLayer.id);
+              setRenameDraft(activeLayer.name);
+            }}
+          >
+            <Pencil size={12} />
+          </button>
           <button
             className="icon-btn sm"
             title={t(lang, 'duplicate')}
             onClick={() => activeLayer && duplicateLayer(activeLayer.id)}
           >
-            <Copy size={13} />
+            <Copy size={12} />
           </button>
           <button
             className="icon-btn sm"
             title={t(lang, 'mergeDown')}
             onClick={() => activeLayer && mergeLayerDown(activeLayer.id)}
           >
-            <Merge size={13} />
+            <Merge size={12} />
+          </button>
+          <button
+            id="btn-merge-visible"
+            className="icon-btn sm"
+            title={t(lang, 'mergeVisible')}
+            onClick={() => mergeVisibleLayers()}
+          >
+            <LayersIcon size={12} />
           </button>
           <button
             className="icon-btn sm"
@@ -207,7 +252,7 @@ export const LayersPanel: React.FC = () => {
             disabled={doc.layers.length <= 1}
             onClick={() => activeLayer && deleteLayer(activeLayer.id)}
           >
-            <Trash2 size={13} />
+            <Trash2 size={12} />
           </button>
         </div>
       </div>

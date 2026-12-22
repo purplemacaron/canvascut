@@ -23,13 +23,14 @@ import { getComicPanelBounds } from '../engine/TransformEngine';
 import { t } from '../i18n/translations';
 import { BRUSH_PRESETS, useStudioStore } from '../store/useStudioStore';
 import type { BubbleStyle, SymmetryMode } from '../types/document';
-import type { LiquifyMode, ShapeCreationKind, ToolId } from '../types/tools';
+import type { AntiAliasLevel, LiquifyMode, ShapeCreationKind, ToolId } from '../types/tools';
 
 const TOOL_LABEL_KEYS: Record<ToolId, string> = {
   brush: 'toolBrush',
   eraser: 'toolEraser',
   smudge: 'toolSmudge',
   fill: 'toolFill',
+  gradient: 'toolGradient',
   eyedropper: 'toolEyedropper',
   liquify: 'toolLiquify',
   'select-rect': 'toolSelectRect',
@@ -66,6 +67,13 @@ export const ToolOptionsBar: React.FC = () => {
   const fillTolerance = useStudioStore((s) => s.fillTolerance);
   const fillExpand = useStudioStore((s) => s.fillExpand);
   const fillSampleAll = useStudioStore((s) => s.fillSampleAll);
+  const fillAntiAlias = useStudioStore((s) => s.fillAntiAlias);
+  const fillCloseGap = useStudioStore((s) => s.fillCloseGap);
+  const selectionAntiAlias = useStudioStore((s) => s.selectionAntiAlias);
+  const selectionFeather = useStudioStore((s) => s.selectionFeather);
+  const gradientKind = useStudioStore((s) => s.gradientKind);
+  const gradientColorMode = useStudioStore((s) => s.gradientColorMode);
+  const straightLineBrush = useStudioStore((s) => s.straightLineBrush);
   const comicGutter = useStudioStore((s) => s.comicGutter);
   const linkComicGutters = useStudioStore((s) => s.linkComicGutters);
   const resizingCanvasFrame = useStudioStore((s) => s.resizingCanvasFrame);
@@ -80,6 +88,9 @@ export const ToolOptionsBar: React.FC = () => {
   const setShapeKind = useStudioStore((s) => s.setShapeKind);
   const setBubbleStyle = useStudioStore((s) => s.setBubbleStyle);
   const setFillOptions = useStudioStore((s) => s.setFillOptions);
+  const setSelectionOptions = useStudioStore((s) => s.setSelectionOptions);
+  const setGradientOptions = useStudioStore((s) => s.setGradientOptions);
+  const setStraightLineBrush = useStudioStore((s) => s.setStraightLineBrush);
   const setComicGutter = useStudioStore((s) => s.setComicGutter);
   const setLinkComicGutters = useStudioStore((s) => s.setLinkComicGutters);
   const setResizingCanvasFrame = useStudioStore((s) => s.setResizingCanvasFrame);
@@ -123,6 +134,7 @@ export const ToolOptionsBar: React.FC = () => {
   }
 
   const isBrushLike = activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'smudge';
+  const isSelectionTool = activeTool === 'select-rect' || activeTool === 'select-ellipse' || activeTool === 'lasso';
   const activeLayer = doc.layers.find((l) => l.id === activeLayerId);
   const selectedVec = activeLayer?.vectorObjects?.find((o) => o.id === selectedObjectIds[0]);
   const selectedPanel = selectedPanelRef
@@ -138,7 +150,7 @@ export const ToolOptionsBar: React.FC = () => {
         <>
           <select
             className="select"
-            style={{ maxWidth: 112 }}
+            style={{ maxWidth: 108 }}
             value={brushPresetId}
             onChange={(e) => selectBrushPreset(e.target.value)}
             aria-label="Brush Preset"
@@ -187,12 +199,34 @@ export const ToolOptionsBar: React.FC = () => {
             />
             <span className="mono">{brushSettings.stabilization}</span>
           </label>
+          <div className="divider-v" />
+          <div className="opt-item" style={{ gap: 2 }}>
+            <span>AA</span>
+            {(['none', 'weak', 'medium', 'strong'] as AntiAliasLevel[]).map((lvl) => (
+              <button
+                key={lvl}
+                id={`aa-btn-${lvl}`}
+                className={`chip ${brushSettings.antiAliasing === lvl ? 'active' : ''}`}
+                style={{ padding: '0 5px', height: 20, fontSize: 10 }}
+                onClick={() => updateBrushSettings({ antiAliasing: lvl })}
+              >
+                {lvl === 'none' ? t(lang, 'aaNone') : lvl === 'weak' ? t(lang, 'aaWeak') : lvl === 'medium' ? t(lang, 'aaMedium') : t(lang, 'aaStrong')}
+              </button>
+            ))}
+          </div>
+          <button
+            id="btn-straight-line"
+            className={`chip ${straightLineBrush ? 'active' : ''}`}
+            onClick={() => setStraightLineBrush(!straightLineBrush)}
+          >
+            {t(lang, 'straightLine')}
+          </button>
           <button
             className={`chip ${transparentColor ? 'active' : ''}`}
             onClick={toggleTransparentColor}
             title={transparentShortcut}
           >
-            {t(lang, 'transparentPaint')}{transparentShortcut ? ` (${transparentShortcut})` : ''}
+            {t(lang, 'transparentPaint')}
           </button>
           <div className="divider-v" />
           <label className="opt-item">
@@ -230,6 +264,39 @@ export const ToolOptionsBar: React.FC = () => {
               <option value="3pt">3점</option>
             </select>
           </label>
+        </>
+      )}
+
+      {activeTool === 'gradient' && (
+        <>
+          <button
+            className={`chip ${gradientKind === 'linear' ? 'active' : ''}`}
+            onClick={() => setGradientOptions({ gradientKind: 'linear' })}
+          >
+            {t(lang, 'gradientLinear')}
+          </button>
+          <button
+            className={`chip ${gradientKind === 'radial' ? 'active' : ''}`}
+            onClick={() => setGradientOptions({ gradientKind: 'radial' })}
+          >
+            {t(lang, 'gradientRadial')}
+          </button>
+          <div className="divider-v" />
+          <button
+            className={`chip ${gradientColorMode === 'fg-bg' ? 'active' : ''}`}
+            onClick={() => setGradientOptions({ gradientColorMode: 'fg-bg' })}
+          >
+            {t(lang, 'gradientFgBg')}
+          </button>
+          <button
+            className={`chip ${gradientColorMode === 'fg-transparent' ? 'active' : ''}`}
+            onClick={() => setGradientOptions({ gradientColorMode: 'fg-transparent' })}
+          >
+            {t(lang, 'gradientFgTrans')}
+          </button>
+          <span className="opt-item" style={{ color: 'var(--text-muted)' }}>
+            {lang === 'ko' ? '드래그로 방향·길이 지정 (Shift 15° 스냅)' : 'Drag direction (Shift 15° snap)'}
+          </span>
         </>
       )}
 
@@ -310,12 +377,60 @@ export const ToolOptionsBar: React.FC = () => {
             />
             <span className="mono">+{fillExpand}px</span>
           </label>
+          {activeTool === 'fill' && (
+            <>
+              <label className="opt-item">
+                <span>{t(lang, 'closeGap')}</span>
+                <input
+                  id="slider-close-gap"
+                  type="range"
+                  className="slider opt-slider"
+                  min={0}
+                  max={5}
+                  step={1}
+                  value={fillCloseGap}
+                  onChange={(e) => setFillOptions({ fillCloseGap: Number(e.target.value) })}
+                />
+                <span className="mono">{fillCloseGap}px</span>
+              </label>
+              <button
+                className={`chip ${fillAntiAlias ? 'active' : ''}`}
+                onClick={() => setFillOptions({ fillAntiAlias: !fillAntiAlias })}
+              >
+                AA
+              </button>
+            </>
+          )}
           <button
             className={`chip ${fillSampleAll ? 'active' : ''}`}
             onClick={() => setFillOptions({ fillSampleAll: !fillSampleAll })}
           >
             {t(lang, 'refAllLayers')}
           </button>
+        </>
+      )}
+
+      {isSelectionTool && (
+        <>
+          <button
+            className={`chip ${selectionAntiAlias ? 'active' : ''}`}
+            onClick={() => setSelectionOptions({ selectionAntiAlias: !selectionAntiAlias })}
+          >
+            AA
+          </button>
+          <label className="opt-item">
+            <span>{t(lang, 'feather')}</span>
+            <input
+              type="range"
+              className="slider opt-slider"
+              min={0}
+              max={24}
+              step={1}
+              value={selectionFeather}
+              onChange={(e) => setSelectionOptions({ selectionFeather: Number(e.target.value) })}
+            />
+            <span className="mono">{selectionFeather}px</span>
+          </label>
         </>
       )}
 

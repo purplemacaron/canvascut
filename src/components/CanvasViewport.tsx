@@ -72,6 +72,31 @@ function anchorFromHandle(handle: HandleId): Anchor9 {
   return `${v}${h}` as Anchor9;
 }
 
+function clampViewportPan(
+  panX: number,
+  panY: number,
+  zoom: number,
+  rotationDeg: number,
+  docW: number,
+  docH: number,
+  viewW: number,
+  viewH: number
+): { panX: number; panY: number } {
+  const rad = (rotationDeg * Math.PI) / 180;
+  const hw = (docW * zoom) / 2;
+  const hh = (docH * zoom) / 2;
+  const rx = Math.abs(Math.cos(rad)) * hw + Math.abs(Math.sin(rad)) * hh;
+  const ry = Math.abs(Math.sin(rad)) * hw + Math.abs(Math.cos(rad)) * hh;
+  const keepX = Math.min(80, rx, viewW * 0.25);
+  const keepY = Math.min(80, ry, viewH * 0.25);
+  const maxPanX = Math.max(20, viewW / 2 + rx - keepX);
+  const maxPanY = Math.max(20, viewH / 2 + ry - keepY);
+  return {
+    panX: Math.max(-maxPanX, Math.min(maxPanX, panX)),
+    panY: Math.max(-maxPanY, Math.min(maxPanY, panY)),
+  };
+}
+
 export const CanvasViewport: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const displayCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -85,6 +110,40 @@ export const CanvasViewport: React.FC = () => {
   const [antsOffset, setAntsOffset] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [hudText, setHudText] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [loupe, setLoupe] = useState<{ x: number; y: number; hex: string } | null>(null);
+
+  // Multi-touch & palm rejection state
+  const lastPointerTypeRef = useRef<string>('mouse');
+  const activePointersRef = useRef(
+    new Map<number, { x: number; y: number; downX: number; downY: number; downTime: number; type: string }>()
+  );
+  const multiTouchRef = useRef<{
+    active: boolean;
+    startDist: number;
+    startAngle: number;
+    startMid: Point;
+    startPan: Point;
+    startZoom: number;
+    startRot: number;
+    rotUnlocked: boolean;
+    maxCount: number;
+    maxMove: number;
+    startTime: number;
+  }>({
+    active: false,
+    startDist: 1,
+    startAngle: 0,
+    startMid: { x: 0, y: 0 },
+    startPan: { x: 0, y: 0 },
+    startZoom: 1,
+    startRot: 0,
+    rotUnlocked: false,
+    maxCount: 0,
+    maxMove: 0,
+    startTime: 0,
+  });
+  const longPressTimerRef = useRef<number | null>(null);
+  const brushDownTimeRef = useRef<number>(0);
 
   // Live non-destructive raster transform session
   const rasterSessionRef = useRef<RasterTransformSession | null>(null);
@@ -96,6 +155,9 @@ export const CanvasViewport: React.FC = () => {
     kind:
       | 'none'
       | 'brush'
+      | 'brush-line'
+      | 'gradient'
+      | 'eyedropper-loupe'
       | 'liquify'
       | 'pan'
       | 'zoom'
@@ -104,10 +166,13 @@ export const CanvasViewport: React.FC = () => {
       | 'lasso'
       | 'knife'
       | 'shape'
+      | 'pen-drag'
       | 'vec-drag'
       | 'vec-resize'
       | 'vec-rotate'
       | 'node-drag'
+      | 'node-cp1'
+      | 'node-cp2'
       | 'text-drag'
       | 'text-resize'
       | 'text-rotate'
@@ -165,6 +230,8 @@ export const CanvasViewport: React.FC = () => {
 
   const [previewOverlay, setPreviewOverlay] = useState<{
     knifeLine?: [Point, Point];
+    brushLine?: [Point, Point];
+    gradientLine?: [Point, Point];
     marquee?: { x: number; y: number; w: number; h: number; ellipse?: boolean };
     lasso?: Point[];
     penNodes?: BezierNode[];
@@ -181,6 +248,7 @@ export const CanvasViewport: React.FC = () => {
   const activeTool = useStudioStore((s) => s.activeTool);
   const brushSettings = useStudioStore((s) => s.brushSettings);
   const primaryColor = useStudioStore((s) => s.primaryColor);
+  const secondaryColor = useStudioStore((s) => s.secondaryColor);
   const transparentColor = useStudioStore((s) => s.transparentColor);
   const viewport = useStudioStore((s) => s.viewport);
   const fitTrigger = useStudioStore((s) => s.fitTrigger);
@@ -193,6 +261,10 @@ export const CanvasViewport: React.FC = () => {
   const hasDrawn = useStudioStore((s) => s.hasDrawn);
   const editingTextLayerId = useStudioStore((s) => s.editingTextLayerId);
   const editingBubbleRef = useStudioStore((s) => s.editingBubbleRef);
+  const canvasSmoothing = useStudioStore((s) => s.canvasSmoothing);
+  const toastMessage = useStudioStore((s) => s.toastMessage);
+  const showMobileSliders = useStudioStore((s) => s.showMobileSliders);
+  const mobileSheet = useStudioStore((s) => s.mobileSheet);
 
   const setViewport = useStudioStore((s) => s.setViewport);
   const setHasDrawn = useStudioStore((s) => s.setHasDrawn);
@@ -207,6 +279,13 @@ export const CanvasViewport: React.FC = () => {
 
   const hasMeasuredRef = useRef(false);
 
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
   // Measure container size and run accurate initial fit on first measurement
   useEffect(() => {
     const el = containerRef.current;
@@ -219,7 +298,9 @@ export const CanvasViewport: React.FC = () => {
         if (!hasMeasuredRef.current && w > 100 && h > 100) {
           hasMeasuredRef.current = true;
           const st = useStudioStore.getState();
-          const zoom = Math.min((w - 92) / st.doc.width, (h - 112) / st.doc.height, 1.25);
+          const padX = w < 600 ? 20 : 92;
+          const padY = w < 600 ? 38 : 112;
+          const zoom = Math.min((w - padX) / st.doc.width, (h - padY) / st.doc.height, 1.25);
           st.setViewport({ panX: 0, panY: 0, zoom: Math.max(0.12, zoom), rotation: 0 });
         }
       }
@@ -231,11 +312,50 @@ export const CanvasViewport: React.FC = () => {
   // Fit canvas to viewport when requested or on new project / resize
   useEffect(() => {
     if (!hasMeasuredRef.current || size.w <= 100 || size.h <= 100) return;
-    const padX = 92;
-    const padY = 112;
+    const padX = size.w < 600 ? 20 : 92;
+    const padY = size.w < 600 ? 38 : 112;
     const zoom = Math.min((size.w - padX) / doc.width, (size.h - padY) / doc.height, 1.25);
     setViewport({ panX: 0, panY: 0, zoom: Math.max(0.12, zoom), rotation: 0 });
   }, [fitTrigger, doc.id]);
+
+  // Attach native non-passive wheel listener so preventDefault() never throws passive warnings
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const st = useStudioStore.getState();
+      const vp = st.viewport;
+      const rect = el.getBoundingClientRect();
+      const w = Math.max(100, rect.width);
+      const h = Math.max(100, rect.height);
+      const deltaScale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(w, h) * 0.8 : 1;
+      const dx = e.deltaX * deltaScale;
+      const dy = e.deltaY * deltaScale;
+      const wantsZoom = e.ctrlKey || e.metaKey || (Math.abs(dx) < 1 && !e.shiftKey);
+      if (wantsZoom) {
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const factor = dy < 0 ? 1.12 : 0.89;
+        const oldZoom = vp.zoom;
+        const newZoom = Math.max(0.1, Math.min(8, oldZoom * factor));
+        const scaleRatio = newZoom / oldZoom;
+        const cx = w / 2;
+        const cy = h / 2;
+        const rawPanX = (mx - cx) - ((mx - cx) - vp.panX) * scaleRatio;
+        const rawPanY = (my - cy) - ((my - cy) - vp.panY) * scaleRatio;
+        const clamped = clampViewportPan(rawPanX, rawPanY, newZoom, vp.rotation, st.doc.width, st.doc.height, w, h);
+        st.setViewport({ zoom: newZoom, panX: clamped.panX, panY: clamped.panY });
+      } else {
+        const rawPanX = vp.panX - (e.shiftKey ? dy : dx);
+        const rawPanY = vp.panY - (e.shiftKey ? 0 : dy);
+        const clamped = clampViewportPan(rawPanX, rawPanY, vp.zoom, vp.rotation, st.doc.width, st.doc.height, w, h);
+        st.setViewport({ panX: clamped.panX, panY: clamped.panY });
+      }
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, []);
 
   // Animate marching ants when selection active
   useEffect(() => {
@@ -249,9 +369,11 @@ export const CanvasViewport: React.FC = () => {
     const canvas = displayCanvasRef.current;
     if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
-    if (canvas.width !== size.w * dpr || canvas.height !== size.h * dpr) {
-      canvas.width = size.w * dpr;
-      canvas.height = size.h * dpr;
+    const targetW = Math.max(1, Math.round(size.w * dpr));
+    const targetH = Math.max(1, Math.round(size.h * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -281,7 +403,14 @@ export const CanvasViewport: React.FC = () => {
     ctx.fillRect(0, 0, st.doc.width, st.doc.height);
     ctx.restore();
 
-    ctx.imageSmoothingEnabled = vp.zoom < 1.8;
+    const shouldSmooth =
+      st.canvasSmoothing === 'smooth'
+        ? true
+        : st.canvasSmoothing === 'crisp'
+          ? false
+          : vp.zoom < 2.2;
+    ctx.imageSmoothingEnabled = shouldSmooth;
+    if (shouldSmooth) ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(master, 0, 0);
 
     // Document Grid overlay
@@ -638,13 +767,103 @@ export const CanvasViewport: React.FC = () => {
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('.inline-text-editor, .canvas-quickbar, .canvas-selbar, .canvas-size-tag')) {
+    lastPointerTypeRef.current = e.pointerType || 'mouse';
+    if ((e.target as HTMLElement).closest('.inline-text-editor, .canvas-quickbar, .canvas-selbar, .canvas-size-tag, .pen-commit-bar')) {
       return;
     }
     const rect = containerRef.current!.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const pt = toCanvasPt(e.clientX, e.clientY);
+    const stNow = useStudioStore.getState();
+
+    // Multi-touch pointer tracking (pinch zoom, pan, rotate, 2/3-finger tap Undo/Redo)
+    if (e.pointerType === 'touch') {
+      activePointersRef.current.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        downX: e.clientX,
+        downY: e.clientY,
+        downTime: e.timeStamp,
+        type: 'touch',
+      });
+      const count = activePointersRef.current.size;
+      if (count >= 2) {
+        clearLongPressTimer();
+        setLoupe(null);
+        // Abort accidental single-finger stroke started right before 2nd finger landed
+        if (gesture.current.kind === 'brush' && performance.now() - brushDownTimeRef.current < 280) {
+          engine.brush.abortStroke();
+          paintDisplay();
+          gesture.current = { ...gesture.current, kind: 'none', beforeImg: undefined, bufferKey: undefined };
+          setIsDragging(false);
+        } else if (gesture.current.kind === 'liquify' && gesture.current.bufferKey && gesture.current.beforeImg && performance.now() - brushDownTimeRef.current < 280) {
+          const buf = engine.buffers.get(gesture.current.bufferKey);
+          buf?.getContext('2d')?.putImageData(gesture.current.beforeImg, 0, 0);
+          engine.liquify.end();
+          paintDisplay();
+          gesture.current = { ...gesture.current, kind: 'none', beforeImg: undefined, bufferKey: undefined };
+          setIsDragging(false);
+        } else if (gesture.current.kind !== 'none') {
+          gesture.current = { ...gesture.current, kind: 'none' };
+          setPreviewOverlay({});
+          setIsDragging(false);
+        }
+
+        const pts = Array.from(activePointersRef.current.values());
+        const p0 = pts[0];
+        const p1 = pts[1];
+        const dx = p1.x - p0.x;
+        const dy = p1.y - p0.y;
+        const mid = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
+        const mt = multiTouchRef.current;
+        mt.active = true;
+        mt.startDist = Math.max(8, Math.hypot(dx, dy));
+        mt.startAngle = (Math.atan2(dy, dx) * 180) / Math.PI;
+        mt.startMid = mid;
+        mt.startPan = { x: stNow.viewport.panX, y: stNow.viewport.panY };
+        mt.startZoom = stNow.viewport.zoom;
+        mt.startRot = stNow.viewport.rotation;
+        mt.rotUnlocked = false;
+        mt.maxCount = Math.max(mt.maxCount, count);
+        if (count === 2) {
+          mt.maxMove = 0;
+          mt.startTime = e.timeStamp;
+        }
+        return;
+      } else {
+        multiTouchRef.current.active = false;
+        multiTouchRef.current.maxCount = 1;
+        multiTouchRef.current.maxMove = 0;
+        multiTouchRef.current.startTime = e.timeStamp;
+      }
+    }
+
+    // Stylus-only palm rejection: single finger touch pans instead of drawing
+    const isDrawingOrEditTool =
+      activeTool === 'brush' ||
+      activeTool === 'eraser' ||
+      activeTool === 'smudge' ||
+      activeTool === 'liquify' ||
+      activeTool === 'fill' ||
+      activeTool === 'gradient' ||
+      activeTool === 'shape' ||
+      activeTool === 'pen' ||
+      activeTool === 'frame' ||
+      activeTool === 'panel-knife' ||
+      activeTool === 'bubble' ||
+      activeTool === 'text';
+    if (stNow.stylusOnly && e.pointerType === 'touch' && isDrawingOrEditTool) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setIsDragging(true);
+      gesture.current = {
+        ...gesture.current,
+        kind: 'pan',
+        startScreen: { x: sx, y: sy },
+        startPan: { x: viewport.panX, y: viewport.panY },
+      };
+      return;
+    }
 
     // Middle click or Space+drag or Hand tool -> Pan
     if (e.button === 1 || spaceDown || activeTool === 'hand') {
@@ -674,21 +893,98 @@ export const CanvasViewport: React.FC = () => {
     }
 
     // Alt-click with drawing tools or Eyedropper
-    if (activeTool === 'eyedropper' || (e.altKey && (activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'smudge' || activeTool === 'fill'))) {
+    if (
+      activeTool === 'eyedropper' ||
+      (e.altKey && (activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'smudge' || activeTool === 'fill' || activeTool === 'gradient'))
+    ) {
       const hex = sampleCanvasHex(pt);
       useStudioStore.getState().setPrimaryColor(hex);
+      if (e.pointerType === 'touch') {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        gesture.current = { ...gesture.current, kind: 'eyedropper-loupe', startScreen: { x: e.clientX, y: e.clientY } };
+        setLoupe({ x: e.clientX, y: e.clientY, hex });
+      }
       return;
+    }
+
+    // Schedule long-press touch eyedropper for brush/eraser/smudge/fill/gradient
+    if (
+      e.pointerType === 'touch' &&
+      !stNow.stylusOnly &&
+      (activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'smudge' || activeTool === 'fill' || activeTool === 'gradient')
+    ) {
+      clearLongPressTimer();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressTimerRef.current = null;
+        if (activePointersRef.current.size !== 1) return;
+        if (gesture.current.kind === 'brush') {
+          engine.brush.abortStroke();
+          paintDisplay();
+        }
+        const hex = sampleCanvasHex(toCanvasPt(startX, startY));
+        useStudioStore.getState().setPrimaryColor(hex);
+        gesture.current = { ...gesture.current, kind: 'eyedropper-loupe', startScreen: { x: startX, y: startY } };
+        setLoupe({ x: startX, y: startY, hex });
+      }, 460);
     }
 
     // Brush / Eraser / Smudge
     if (activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'smudge') {
       const layer = ensureRasterLayer();
-      if (layer.locked) return;
+      if (layer.locked) {
+        stNow.showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
+        return;
+      }
+      if (!layer.visible) {
+        stNow.showToast(lang === 'ko' ? '숨겨진 레이어입니다' : 'Layer is hidden');
+        return;
+      }
       e.currentTarget.setPointerCapture(e.pointerId);
       const isMask = editingMaskLayerId === layer.id;
       const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, isMask);
       const target = engine.buffers.getOrCreate(key, doc.width, doc.height);
+
+      // Shift+Click connects straight line from last stroke endpoint
+      if (e.shiftKey && !stNow.straightLineBrush && engine.brush.lastStrokeEnd && e.pointerType !== 'touch') {
+        const beforeImg = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
+        const { dirtyRect } = engine.brush.drawStraightSegment(
+          target,
+          engine.brush.lastStrokeEnd,
+          pt,
+          isMask ? '#000000' : primaryColor,
+          brushSettings,
+          isMask ? false : layer.alphaLock,
+          engine.selection,
+          doc.rulers.symmetry,
+          transparentColor
+        );
+        if (dirtyRect) {
+          const after = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
+          stNow.pushRasterHistory(activeTool === 'eraser' ? '직선 지우개' : '직선 브러시', key, { x: 0, y: 0, w: target.width, h: target.height }, beforeImg, after);
+        }
+        setHasDrawn(true);
+        stNow.bumpRender();
+        return;
+      }
+
+      // Straight-line brush mode (toggle or Shift+Drag)
+      if (stNow.straightLineBrush) {
+        setIsDragging(true);
+        gesture.current = {
+          ...gesture.current,
+          kind: 'brush-line',
+          bufferKey: key,
+          startCanvas: pt,
+          currCanvas: pt,
+        };
+        setPreviewOverlay((p) => ({ ...p, brushLine: [pt, pt] }));
+        return;
+      }
+
       const beforeImg = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
+      brushDownTimeRef.current = performance.now();
 
       engine.brush.beginStroke(
         target,
@@ -716,14 +1012,48 @@ export const CanvasViewport: React.FC = () => {
       return;
     }
 
+    // Gradient tool
+    if (activeTool === 'gradient') {
+      const layer = ensureRasterLayer();
+      if (layer.locked) {
+        stNow.showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
+        return;
+      }
+      if (!layer.visible) {
+        stNow.showToast(lang === 'ko' ? '숨겨진 레이어입니다' : 'Layer is hidden');
+        return;
+      }
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const isMask = editingMaskLayerId === layer.id;
+      const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, isMask);
+      setIsDragging(true);
+      gesture.current = {
+        ...gesture.current,
+        kind: 'gradient',
+        bufferKey: key,
+        startCanvas: pt,
+        currCanvas: pt,
+      };
+      setPreviewOverlay((p) => ({ ...p, gradientLine: [pt, pt] }));
+      return;
+    }
+
     // Liquify
     if (activeTool === 'liquify') {
       const layer = ensureRasterLayer();
-      if (layer.locked) return;
+      if (layer.locked) {
+        stNow.showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
+        return;
+      }
+      if (!layer.visible) {
+        stNow.showToast(lang === 'ko' ? '숨겨진 레이어입니다' : 'Layer is hidden');
+        return;
+      }
       e.currentTarget.setPointerCapture(e.pointerId);
       const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
       const target = engine.buffers.getOrCreate(key, doc.width, doc.height);
       const beforeImg = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
+      brushDownTimeRef.current = performance.now();
       engine.liquify.begin(target, pt.x, pt.y);
       setIsDragging(true);
       gesture.current = { ...gesture.current, kind: 'liquify', bufferKey: key, beforeImg };
@@ -734,7 +1064,14 @@ export const CanvasViewport: React.FC = () => {
     // Paint Bucket
     if (activeTool === 'fill') {
       const layer = ensureRasterLayer();
-      if (layer.locked) return;
+      if (layer.locked) {
+        stNow.showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
+        return;
+      }
+      if (!layer.visible) {
+        stNow.showToast(lang === 'ko' ? '숨겨진 레이어입니다' : 'Layer is hidden');
+        return;
+      }
       const st = useStudioStore.getState();
       const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
       const target = engine.buffers.getOrCreate(key, doc.width, doc.height);
@@ -748,7 +1085,9 @@ export const CanvasViewport: React.FC = () => {
         pt.y,
         [r, g, b, transparentColor ? 0 : 255],
         st.fillTolerance,
-        st.fillExpand
+        st.fillExpand,
+        st.fillAntiAlias,
+        st.fillCloseGap
       );
       if (ok) {
         const after = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
@@ -763,7 +1102,7 @@ export const CanvasViewport: React.FC = () => {
     if (activeTool === 'magic-wand') {
       const st = useStudioStore.getState();
       const sample = engine.compositor.render(doc, { includeChecker: false });
-      engine.selection.magicWandSelect(sample, pt.x, pt.y, st.fillTolerance);
+      engine.selection.magicWandSelect(sample, pt.x, pt.y, st.fillTolerance, st.selectionAntiAlias, st.selectionFeather);
       st.bumpRender();
       return;
     }
@@ -875,16 +1214,24 @@ export const CanvasViewport: React.FC = () => {
       return;
     }
 
-    // Pen (Bezier Path)
+    // Pen (Cubic Bezier Path — click for corner, drag to pull symmetrical handles)
     if (activeTool === 'pen') {
       const nodes = penNodesRef.current;
       if (nodes.length >= 3 && Math.hypot(pt.x - nodes[0].x, pt.y - nodes[0].y) < 18 / viewport.zoom) {
         commitPenPath(true);
         return;
       }
-      const next = [...nodes, { x: pt.x, y: pt.y, type: 'smooth' as const }];
+      const next: BezierNode[] = [...nodes, { x: pt.x, y: pt.y, type: 'corner' }];
       penNodesRef.current = next;
       setPreviewOverlay((p) => ({ ...p, penNodes: next }));
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setIsDragging(true);
+      gesture.current = {
+        ...gesture.current,
+        kind: 'pen-drag',
+        startCanvas: pt,
+        nodeIndex: next.length - 1,
+      };
       return;
     }
 
@@ -1112,18 +1459,90 @@ export const CanvasViewport: React.FC = () => {
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    lastPointerTypeRef.current = e.pointerType || 'mouse';
     const rect = containerRef.current!.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    setCursorScreen({ x: e.clientX, y: e.clientY, visible: true });
+    if (e.pointerType !== 'touch') {
+      setCursorScreen({ x: e.clientX, y: e.clientY, visible: true });
+    } else {
+      setCursorScreen((c) => (c.visible ? { ...c, visible: false } : c));
+    }
     const hoverPt = screenToCanvas(sx, sy, size.w, size.h, doc.width, doc.height, viewport);
     setStatusCursorCoords(hoverPt.x, hoverPt.y);
+
+    // Track touch pointers & multi-touch pinch/pan/rotate
+    if (e.pointerType === 'touch' && activePointersRef.current.has(e.pointerId)) {
+      const rec = activePointersRef.current.get(e.pointerId)!;
+      rec.x = e.clientX;
+      rec.y = e.clientY;
+      const moveFromDown = Math.hypot(e.clientX - rec.downX, e.clientY - rec.downY);
+      if (moveFromDown > 8) clearLongPressTimer();
+      multiTouchRef.current.maxMove = Math.max(multiTouchRef.current.maxMove, moveFromDown);
+
+      if (multiTouchRef.current.active && activePointersRef.current.size >= 2) {
+        const pts = Array.from(activePointersRef.current.values());
+        const p0 = pts[0];
+        const p1 = pts[1];
+        const dx = p1.x - p0.x;
+        const dy = p1.y - p0.y;
+        const dist = Math.max(8, Math.hypot(dx, dy));
+        const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+        const mid = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
+        const mt = multiTouchRef.current;
+
+        const nextZoom = Math.max(0.1, Math.min(8, mt.startZoom * (dist / mt.startDist)));
+        const scaleRatio = nextZoom / mt.startZoom;
+        const cx = rect.left + size.w / 2;
+        const cy = rect.top + size.h / 2;
+        const startRelX = mt.startMid.x - cx;
+        const startRelY = mt.startMid.y - cy;
+        const nextPanX = (mid.x - cx) - (startRelX - mt.startPan.x) * scaleRatio;
+        const nextPanY = (mid.y - cy) - (startRelY - mt.startPan.y) * scaleRatio;
+
+        let rotDelta = angle - mt.startAngle;
+        if (rotDelta > 180) rotDelta -= 360;
+        if (rotDelta < -180) rotDelta += 360;
+        if (!mt.rotUnlocked && Math.abs(rotDelta) > 6) mt.rotUnlocked = true;
+        let nextRot = mt.startRot;
+        if (mt.rotUnlocked) {
+          nextRot = mt.startRot + rotDelta;
+          for (const snap of [-180, -90, 0, 90, 180]) {
+            if (Math.abs(nextRot - snap) < 4) {
+              nextRot = snap;
+              break;
+            }
+          }
+        }
+        const clamped = clampViewportPan(nextPanX, nextPanY, nextZoom, nextRot, doc.width, doc.height, size.w, size.h);
+        setViewport({ zoom: nextZoom, panX: clamped.panX, panY: clamped.panY, rotation: nextRot });
+        return;
+      }
+    }
 
     const g = gesture.current;
     if (g.kind === 'none') return;
 
+    if (g.kind === 'eyedropper-loupe') {
+      const cpt = toCanvasPt(e.clientX, e.clientY);
+      const hex = sampleCanvasHex(cpt);
+      useStudioStore.getState().setPrimaryColor(hex);
+      setLoupe({ x: e.clientX, y: e.clientY, hex });
+      return;
+    }
+
     if (g.kind === 'pan') {
-      setViewport({ panX: g.startPan.x + (sx - g.startScreen.x), panY: g.startPan.y + (sy - g.startScreen.y) });
+      const clamped = clampViewportPan(
+        g.startPan.x + (sx - g.startScreen.x),
+        g.startPan.y + (sy - g.startScreen.y),
+        viewport.zoom,
+        viewport.rotation,
+        doc.width,
+        doc.height,
+        size.w,
+        size.h
+      );
+      setViewport({ panX: clamped.panX, panY: clamped.panY });
       return;
     }
     if (g.kind === 'zoom') {
@@ -1138,6 +1557,49 @@ export const CanvasViewport: React.FC = () => {
 
     const pt = toCanvasPt(e.clientX, e.clientY);
     const st = useStudioStore.getState();
+
+    if (g.kind === 'brush-line' || g.kind === 'gradient') {
+      let tx = pt.x;
+      let ty = pt.y;
+      if (e.shiftKey) {
+        const dx = tx - g.startCanvas.x;
+        const dy = ty - g.startCanvas.y;
+        const len = Math.hypot(dx, dy);
+        const snapped = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+        tx = g.startCanvas.x + Math.cos(snapped) * len;
+        ty = g.startCanvas.y + Math.sin(snapped) * len;
+      }
+      g.currCanvas = { x: tx, y: ty };
+      if (g.kind === 'brush-line') setPreviewOverlay((p) => ({ ...p, brushLine: [g.startCanvas, g.currCanvas] }));
+      else setPreviewOverlay((p) => ({ ...p, gradientLine: [g.startCanvas, g.currCanvas] }));
+      const len = Math.hypot(tx - g.startCanvas.x, ty - g.startCanvas.y);
+      const deg = Math.round((Math.atan2(ty - g.startCanvas.y, tx - g.startCanvas.x) * 180) / Math.PI);
+      updateHud(e.clientX, e.clientY, `${Math.round(len)}px · ${deg}°`);
+      return;
+    }
+
+    if (g.kind === 'pen-drag' && g.nodeIndex !== undefined) {
+      const d = Math.hypot(pt.x - g.startCanvas.x, pt.y - g.startCanvas.y);
+      if (d > 4) {
+        const dx = pt.x - g.startCanvas.x;
+        const dy = pt.y - g.startCanvas.y;
+        const next = penNodesRef.current.map((n, i) =>
+          i === g.nodeIndex
+            ? {
+                ...n,
+                type: 'smooth' as const,
+                cp2x: n.x + dx,
+                cp2y: n.y + dy,
+                cp1x: n.x - dx,
+                cp1y: n.y - dy,
+              }
+            : n
+        );
+        penNodesRef.current = next;
+        setPreviewOverlay((p) => ({ ...p, penNodes: next }));
+      }
+      return;
+    }
 
     if (g.kind === 'brush') {
       const layer = doc.layers.find((l) => l.id === activeLayerId);
@@ -1475,23 +1937,121 @@ export const CanvasViewport: React.FC = () => {
     }
 
     if (g.kind === 'node-drag' && g.origVec?.nodes && g.nodeIndex !== undefined) {
-      const nextNodes = g.origVec.nodes.map((n, i) => (i === g.nodeIndex ? { ...n, x: pt.x, y: pt.y } : n));
+      const orig = g.origVec.nodes[g.nodeIndex];
+      const dx = pt.x - orig.x;
+      const dy = pt.y - orig.y;
+      const nextNodes = g.origVec.nodes.map((n, i) =>
+        i === g.nodeIndex
+          ? {
+              ...n,
+              x: pt.x,
+              y: pt.y,
+              cp1x: n.cp1x !== undefined ? n.cp1x + dx : undefined,
+              cp1y: n.cp1y !== undefined ? n.cp1y + dy : undefined,
+              cp2x: n.cp2x !== undefined ? n.cp2x + dx : undefined,
+              cp2y: n.cp2y !== undefined ? n.cp2y + dy : undefined,
+            }
+          : n
+      );
+      st.updateVectorObject(g.origVec.id, { nodes: nextNodes }, false);
+      return;
+    }
+
+    if ((g.kind === 'node-cp1' || g.kind === 'node-cp2') && g.origVec?.nodes && g.nodeIndex !== undefined) {
+      const isCp1 = g.kind === 'node-cp1';
+      const nextNodes = g.origVec.nodes.map((n, i) => {
+        if (i !== g.nodeIndex) return n;
+        const mirrored = n.type === 'smooth' && !e.altKey;
+        const dx = pt.x - n.x;
+        const dy = pt.y - n.y;
+        if (isCp1) {
+          return {
+            ...n,
+            cp1x: pt.x,
+            cp1y: pt.y,
+            ...(mirrored ? { cp2x: n.x - dx, cp2y: n.y - dy } : {}),
+          };
+        }
+        return {
+          ...n,
+          cp2x: pt.x,
+          cp2y: pt.y,
+          ...(mirrored ? { cp1x: n.x - dx, cp1y: n.y - dy } : {}),
+        };
+      });
       st.updateVectorObject(g.origVec.id, { nodes: nextNodes }, false);
     }
   };
 
+  const finishTouchPointer = (pointerId: number, timeStamp: number) => {
+    if (!activePointersRef.current.has(pointerId)) return;
+    activePointersRef.current.delete(pointerId);
+    clearLongPressTimer();
+    if (activePointersRef.current.size === 0) {
+      const mt = multiTouchRef.current;
+      const dur = timeStamp - mt.startTime;
+      if (mt.active && dur < 300 && mt.maxMove < 16) {
+        const st = useStudioStore.getState();
+        if (mt.maxCount === 2) {
+          st.undo();
+          st.showToast(lang === 'ko' ? '실행 취소' : 'Undo');
+        } else if (mt.maxCount >= 3) {
+          st.redo();
+          st.showToast(lang === 'ko' ? '다시 실행' : 'Redo');
+        }
+      }
+      mt.active = false;
+      mt.maxCount = 0;
+      mt.maxMove = 0;
+    } else if (activePointersRef.current.size < 2) {
+      multiTouchRef.current.active = false;
+    }
+  };
+
+  const onPointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    clearLongPressTimer();
+    setLoupe(null);
+    if (e.pointerType === 'touch') finishTouchPointer(e.pointerId, e.timeStamp);
+    if (gesture.current.kind === 'brush') {
+      engine.brush.abortStroke();
+      paintDisplay();
+    }
+    gesture.current = { ...gesture.current, kind: 'none', layersBefore: undefined, historyLabel: undefined };
+    setIsDragging(false);
+    setHudText(null);
+    setSmartGuides([]);
+  };
+
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    clearLongPressTimer();
+    setLoupe(null);
+    if (e.pointerType === 'touch') {
+      const wasMulti = multiTouchRef.current.active;
+      finishTouchPointer(e.pointerId, e.timeStamp);
+      if (wasMulti) {
+        gesture.current = { ...gesture.current, kind: 'none', layersBefore: undefined, historyLabel: undefined };
+        setIsDragging(false);
+        return;
+      }
+    }
+
     const g = gesture.current;
     gesture.current = { ...g, kind: 'none', layersBefore: undefined, historyLabel: undefined };
     setIsDragging(false);
     setHudText(null);
     setSmartGuides([]);
 
+    if (g.kind === 'eyedropper-loupe' || g.kind === 'pen-drag') {
+      return;
+    }
+
     const DOC_MUTATION_KINDS = new Set([
       'vec-drag',
       'vec-resize',
       'vec-rotate',
       'node-drag',
+      'node-cp1',
+      'node-cp2',
       'text-drag',
       'text-resize',
       'text-rotate',
@@ -1505,6 +2065,63 @@ export const CanvasViewport: React.FC = () => {
     ]);
     if (g.layersBefore && DOC_MUTATION_KINDS.has(g.kind)) {
       useStudioStore.getState().pushDocHistory(g.historyLabel || '편집', g.layersBefore);
+    }
+
+    if (g.kind === 'brush-line' && g.bufferKey) {
+      setPreviewOverlay((p) => ({ ...p, brushLine: undefined }));
+      const st = useStudioStore.getState();
+      const layer = st.doc.layers.find((l) => l.id === st.activeLayerId);
+      const isMask = st.editingMaskLayerId === layer?.id;
+      const target = engine.buffers.get(g.bufferKey);
+      if (target && layer && Math.hypot(g.currCanvas.x - g.startCanvas.x, g.currCanvas.y - g.startCanvas.y) >= 1) {
+        const before = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
+        const { dirtyRect } = engine.brush.drawStraightSegment(
+          target,
+          g.startCanvas,
+          g.currCanvas,
+          isMask ? '#000000' : st.primaryColor,
+          st.brushSettings,
+          isMask ? false : layer.alphaLock,
+          engine.selection,
+          st.doc.rulers.symmetry,
+          st.transparentColor
+        );
+        if (dirtyRect) {
+          const after = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
+          st.pushRasterHistory(activeTool === 'eraser' ? '직선 지우개' : '직선 브러시', g.bufferKey, { x: 0, y: 0, w: target.width, h: target.height }, before, after);
+        }
+        setHasDrawn(true);
+        st.bumpRender();
+      }
+      return;
+    }
+
+    if (g.kind === 'gradient' && g.bufferKey) {
+      setPreviewOverlay((p) => ({ ...p, gradientLine: undefined }));
+      const st = useStudioStore.getState();
+      const layer = st.doc.layers.find((l) => l.id === st.activeLayerId);
+      const isMask = st.editingMaskLayerId === layer?.id;
+      const target = engine.buffers.getOrCreate(g.bufferKey, doc.width, doc.height);
+      if (layer && Math.hypot(g.currCanvas.x - g.startCanvas.x, g.currCanvas.y - g.startCanvas.y) >= 4) {
+        const before = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
+        const ok = engine.selection.applyGradientFill(
+          target,
+          g.startCanvas,
+          g.currCanvas,
+          isMask ? '#000000' : st.primaryColor,
+          isMask ? '#ffffff' : st.secondaryColor,
+          st.gradientKind,
+          st.gradientColorMode,
+          isMask ? false : layer.alphaLock
+        );
+        if (ok) {
+          const after = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
+          st.pushRasterHistory('그라데이션 채우기', g.bufferKey, { x: 0, y: 0, w: target.width, h: target.height }, before, after);
+          setHasDrawn(true);
+          st.bumpRender();
+        }
+      }
+      return;
     }
 
     if (g.kind === 'brush') {
@@ -1534,21 +2151,26 @@ export const CanvasViewport: React.FC = () => {
     }
 
     if (g.kind === 'marquee') {
+      const st = useStudioStore.getState();
       const x = Math.min(g.startCanvas.x, g.currCanvas.x);
       const y = Math.min(g.startCanvas.y, g.currCanvas.y);
       const w = Math.abs(g.currCanvas.x - g.startCanvas.x);
       const h = Math.abs(g.currCanvas.y - g.startCanvas.y);
-      if (activeTool === 'select-ellipse') engine.selection.selectEllipse(x, y, w, h);
-      else engine.selection.selectRect(x, y, w, h);
+      if (activeTool === 'select-ellipse') {
+        engine.selection.selectEllipse(x, y, w, h, st.selectionAntiAlias, st.selectionFeather);
+      } else {
+        engine.selection.selectRect(x, y, w, h, st.selectionAntiAlias, st.selectionFeather);
+      }
       setPreviewOverlay((p) => ({ ...p, marquee: undefined }));
-      useStudioStore.getState().bumpRender();
+      st.bumpRender();
       return;
     }
 
     if (g.kind === 'lasso' && g.lassoPts) {
-      engine.selection.selectLasso(g.lassoPts);
+      const st = useStudioStore.getState();
+      engine.selection.selectLasso(g.lassoPts, st.selectionAntiAlias, st.selectionFeather);
       setPreviewOverlay((p) => ({ ...p, lasso: undefined }));
-      useStudioStore.getState().bumpRender();
+      st.bumpRender();
       return;
     }
 
@@ -1663,31 +2285,6 @@ export const CanvasViewport: React.FC = () => {
     }
   };
 
-  // Cursor-anchored smooth wheel zoom (plain vertical scroll OR Ctrl/Cmd+Wheel zooms, Shift/horizontal pans)
-  const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const wantsZoom = e.ctrlKey || e.metaKey || (Math.abs(e.deltaX) < 1 && !e.shiftKey);
-    if (wantsZoom) {
-      const rect = containerRef.current!.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-      const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      const oldZoom = viewport.zoom;
-      const newZoom = Math.max(0.1, Math.min(8, oldZoom * factor));
-      const scaleRatio = newZoom / oldZoom;
-      const cx = size.w / 2;
-      const cy = size.h / 2;
-      const panX = (mx - cx) - ((mx - cx) - viewport.panX) * scaleRatio;
-      const panY = (my - cy) - ((my - cy) - viewport.panY) * scaleRatio;
-      setViewport({ zoom: newZoom, panX, panY });
-    } else {
-      setViewport({
-        panX: viewport.panX - (e.shiftKey ? e.deltaY : e.deltaX),
-        panY: viewport.panY - (e.shiftKey ? 0 : e.deltaY),
-      });
-    }
-  };
-
   // Cross-layer double-click for instant inline editing of Text or Speech Bubbles
   const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const pt = toCanvasPt(e.clientX, e.clientY);
@@ -1766,34 +2363,51 @@ export const CanvasViewport: React.FC = () => {
         />
         {!options.cornersOnly &&
           edges.map((ed) => (
-            <rect
-              key={ed.id}
-              x={ed.x}
-              y={ed.y}
-              width={ed.w}
-              height={ed.h}
-              rx={3}
-              fill="#ffffff"
-              stroke="#2f80ed"
-              strokeWidth="1.4"
-              className="interactive-handle"
-              style={{ cursor: HANDLE_CURSORS[ed.id] }}
-              onPointerDown={(e) => options.onResize(ed.id, e)}
-            />
+            <g key={ed.id}>
+              <rect
+                x={ed.x - 5}
+                y={ed.y - 5}
+                width={ed.w + 10}
+                height={ed.h + 10}
+                fill="transparent"
+                className="interactive-handle"
+                style={{ cursor: HANDLE_CURSORS[ed.id] }}
+                onPointerDown={(e) => options.onResize(ed.id, e)}
+              />
+              <rect
+                x={ed.x}
+                y={ed.y}
+                width={ed.w}
+                height={ed.h}
+                rx={3}
+                fill="#ffffff"
+                stroke="#2f80ed"
+                strokeWidth="1.4"
+                style={{ pointerEvents: 'none' }}
+              />
+            </g>
           ))}
         {corners.map((c) => (
-          <circle
-            key={c.id}
-            cx={c.x}
-            cy={c.y}
-            r={5.5}
-            fill="#ffffff"
-            stroke="#2f80ed"
-            strokeWidth="1.6"
-            className="interactive-handle"
-            style={{ cursor: HANDLE_CURSORS[c.id] }}
-            onPointerDown={(e) => options.onResize(c.id, e)}
-          />
+          <g key={c.id}>
+            <circle
+              cx={c.x}
+              cy={c.y}
+              r={14}
+              fill="transparent"
+              className="interactive-handle"
+              style={{ cursor: HANDLE_CURSORS[c.id] }}
+              onPointerDown={(e) => options.onResize(c.id, e)}
+            />
+            <circle
+              cx={c.x}
+              cy={c.y}
+              r={5.5}
+              fill="#ffffff"
+              stroke="#2f80ed"
+              strokeWidth="1.6"
+              style={{ pointerEvents: 'none' }}
+            />
+          </g>
         ))}
         {options.onRotate && (
           <g>
@@ -1801,13 +2415,20 @@ export const CanvasViewport: React.FC = () => {
             <circle
               cx={0}
               cy={hh + 26}
+              r={15}
+              fill="transparent"
+              className="interactive-handle"
+              style={{ cursor: 'grab' }}
+              onPointerDown={(e) => options.onRotate!(e)}
+            />
+            <circle
+              cx={0}
+              cy={hh + 26}
               r={8}
               fill="#ffffff"
               stroke="#2f80ed"
               strokeWidth="1.5"
-              className="interactive-handle"
-              style={{ cursor: 'grab' }}
-              onPointerDown={(e) => options.onRotate!(e)}
+              style={{ pointerEvents: 'none' }}
             />
             <path
               d={`M -3 ${hh + 26} a 3 3 0 1 1 3 3`}
@@ -1849,6 +2470,7 @@ export const CanvasViewport: React.FC = () => {
 
   const showBrushRing =
     cursorScreen.visible &&
+    lastPointerTypeRef.current !== 'touch' &&
     !spaceDown &&
     (activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'smudge' || activeTool === 'liquify');
 
@@ -1902,6 +2524,12 @@ export const CanvasViewport: React.FC = () => {
   })();
 
   const st = useStudioStore.getState();
+  const mobileEdgeSlidersVisible =
+    size.w <= 860 &&
+    showMobileSliders &&
+    !mobileSheet &&
+    (activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'smudge');
+  const minSizeTagLeft = mobileEdgeSlidersVisible ? 48 : 6;
 
   return (
     <div
@@ -1911,8 +2539,8 @@ export const CanvasViewport: React.FC = () => {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
       onPointerLeave={() => setCursorScreen((c) => ({ ...c, visible: false }))}
-      onWheel={onWheel}
       onDoubleClick={onDoubleClick}
       onDragOver={(e) => e.preventDefault()}
       onDrop={onDrop}
@@ -1928,7 +2556,7 @@ export const CanvasViewport: React.FC = () => {
         id="canvas-size-tag"
         className={`canvas-size-tag mono ${resizingCanvasFrame ? 'active' : ''}`}
         style={{
-          left: Math.max(6, Math.min(size.w - 120, canvasTopLeftScreen.x)),
+          left: Math.max(minSizeTagLeft, Math.min(size.w - (mobileEdgeSlidersVisible ? 92 : 120), canvasTopLeftScreen.x)),
           top: Math.max(4, canvasTopLeftScreen.y - 22),
         }}
         title={lang === 'ko' ? '클릭: 테두리 드래그 크기 조절 · 더블클릭: 상세 설정' : 'Click: drag edges · Double-click: resize modal'}
@@ -2091,29 +2719,100 @@ export const CanvasViewport: React.FC = () => {
               {activeTool === 'node-edit' &&
                 selectedVec.nodes?.map((n, ni) => {
                   const sn = toScreenPt(n.x, n.y);
+                  const cp1 = n.cp1x !== undefined && n.cp1y !== undefined ? toScreenPt(n.cp1x, n.cp1y) : null;
+                  const cp2 = n.cp2x !== undefined && n.cp2y !== undefined ? toScreenPt(n.cp2x, n.cp2y) : null;
                   return (
-                    <circle
-                      key={ni}
-                      cx={sn.x}
-                      cy={sn.y}
-                      r={5.5}
-                      fill="#fff"
-                      stroke="#2f80ed"
-                      strokeWidth="1.8"
-                      className="interactive-handle"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        containerRef.current?.setPointerCapture(e.pointerId);
-                        gesture.current = {
-                          ...gesture.current,
-                          kind: 'node-drag',
-                          nodeIndex: ni,
-                          origVec: structuredClone(selectedVec),
-                          layersBefore: structuredClone(useStudioStore.getState().doc.layers),
-                          historyLabel: '노드 편집',
-                        };
-                      }}
-                    />
+                    <g key={ni}>
+                      {cp1 && (
+                        <>
+                          <line x1={sn.x} y1={sn.y} x2={cp1.x} y2={cp1.y} stroke="#2f80ed" strokeWidth="1" opacity="0.7" />
+                          <circle
+                            cx={cp1.x}
+                            cy={cp1.y}
+                            r={10}
+                            fill="transparent"
+                            className="interactive-handle"
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              containerRef.current?.setPointerCapture(e.pointerId);
+                              gesture.current = {
+                                ...gesture.current,
+                                kind: 'node-cp1',
+                                nodeIndex: ni,
+                                origVec: structuredClone(selectedVec),
+                                layersBefore: structuredClone(useStudioStore.getState().doc.layers),
+                                historyLabel: '곡선 핸들 편집',
+                              };
+                            }}
+                          />
+                          <circle cx={cp1.x} cy={cp1.y} r={4} fill="#2f80ed" stroke="#fff" strokeWidth="1.2" style={{ pointerEvents: 'none' }} />
+                        </>
+                      )}
+                      {cp2 && (
+                        <>
+                          <line x1={sn.x} y1={sn.y} x2={cp2.x} y2={cp2.y} stroke="#2f80ed" strokeWidth="1" opacity="0.7" />
+                          <circle
+                            cx={cp2.x}
+                            cy={cp2.y}
+                            r={10}
+                            fill="transparent"
+                            className="interactive-handle"
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              containerRef.current?.setPointerCapture(e.pointerId);
+                              gesture.current = {
+                                ...gesture.current,
+                                kind: 'node-cp2',
+                                nodeIndex: ni,
+                                origVec: structuredClone(selectedVec),
+                                layersBefore: structuredClone(useStudioStore.getState().doc.layers),
+                                historyLabel: '곡선 핸들 편집',
+                              };
+                            }}
+                          />
+                          <circle cx={cp2.x} cy={cp2.y} r={4} fill="#2f80ed" stroke="#fff" strokeWidth="1.2" style={{ pointerEvents: 'none' }} />
+                        </>
+                      )}
+                      <circle
+                        cx={sn.x}
+                        cy={sn.y}
+                        r={11}
+                        fill="transparent"
+                        className="interactive-handle"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          containerRef.current?.setPointerCapture(e.pointerId);
+                          gesture.current = {
+                            ...gesture.current,
+                            kind: 'node-drag',
+                            nodeIndex: ni,
+                            origVec: structuredClone(selectedVec),
+                            layersBefore: structuredClone(useStudioStore.getState().doc.layers),
+                            historyLabel: '노드 편집',
+                          };
+                        }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          const nextNodes = (selectedVec.nodes ?? []).map((it, idx) => {
+                            if (idx !== ni) return it;
+                            if (it.type === 'smooth') {
+                              return { ...it, type: 'corner' as const, cp1x: undefined, cp1y: undefined, cp2x: undefined, cp2y: undefined };
+                            }
+                            return { ...it, type: 'smooth' as const, cp1x: it.x - 40, cp1y: it.y, cp2x: it.x + 40, cp2y: it.y };
+                          });
+                          st.updateVectorObject(selectedVec.id, { nodes: nextNodes }, true);
+                        }}
+                      />
+                      <circle
+                        cx={sn.x}
+                        cy={sn.y}
+                        r={5.5}
+                        fill={n.type === 'smooth' ? '#2f80ed' : '#fff'}
+                        stroke="#2f80ed"
+                        strokeWidth="1.8"
+                        style={{ pointerEvents: 'none' }}
+                      />
+                    </g>
                   );
                 })}
             </g>
@@ -2286,6 +2985,36 @@ export const CanvasViewport: React.FC = () => {
           return <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#2f80ed" strokeWidth="2" strokeDasharray="8 5" />;
         })()}
 
+        {/* Straight-line Brush Preview */}
+        {previewOverlay.brushLine && (() => {
+          const a = toScreenPt(previewOverlay.brushLine[0].x, previewOverlay.brushLine[0].y);
+          const b = toScreenPt(previewOverlay.brushLine[1].x, previewOverlay.brushLine[1].y);
+          return (
+            <g>
+              <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#2f80ed" strokeWidth="1.8" strokeDasharray="6 4" />
+              <circle cx={a.x} cy={a.y} r={4} fill="#2f80ed" stroke="#fff" strokeWidth="1.2" />
+              <circle cx={b.x} cy={b.y} r={4} fill="#fff" stroke="#2f80ed" strokeWidth="1.5" />
+            </g>
+          );
+        })()}
+
+        {/* Gradient Vector Preview */}
+        {previewOverlay.gradientLine && (() => {
+          const a = toScreenPt(previewOverlay.gradientLine[0].x, previewOverlay.gradientLine[0].y);
+          const b = toScreenPt(previewOverlay.gradientLine[1].x, previewOverlay.gradientLine[1].y);
+          const r = Math.hypot(b.x - a.x, b.y - a.y);
+          return (
+            <g>
+              {st.gradientKind === 'radial' && (
+                <circle cx={a.x} cy={a.y} r={r} fill="none" stroke="#2f80ed" strokeWidth="1.2" strokeDasharray="4 4" opacity="0.65" />
+              )}
+              <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#2f80ed" strokeWidth="2" />
+              <circle cx={a.x} cy={a.y} r={5.5} fill={primaryColor} stroke="#fff" strokeWidth="1.6" />
+              <circle cx={b.x} cy={b.y} r={5.5} fill={st.gradientColorMode === 'fg-transparent' ? 'transparent' : secondaryColor} stroke="#2f80ed" strokeWidth="1.8" />
+            </g>
+          );
+        })()}
+
         {/* Marquee / Shape drag preview */}
         {previewOverlay.marquee && (() => {
           const a = toScreenPt(previewOverlay.marquee.x, previewOverlay.marquee.y);
@@ -2315,24 +3044,47 @@ export const CanvasViewport: React.FC = () => {
           />
         )}
 
-        {/* Active Pen Bezier preview */}
-        {previewOverlay.penNodes && previewOverlay.penNodes.length > 0 && (
-          <g>
-            <polyline
-              points={previewOverlay.penNodes.map((n) => {
+        {/* Active Cubic Bezier Pen preview */}
+        {previewOverlay.penNodes && previewOverlay.penNodes.length > 0 && (() => {
+          const nodes = previewOverlay.penNodes;
+          const p0 = toScreenPt(nodes[0].x, nodes[0].y);
+          let d = `M ${p0.x} ${p0.y}`;
+          for (let i = 1; i < nodes.length; i++) {
+            const prev = nodes[i - 1];
+            const curr = nodes[i];
+            const c1 = toScreenPt(prev.cp2x ?? prev.x, prev.cp2y ?? prev.y);
+            const c2 = toScreenPt(curr.cp1x ?? curr.x, curr.cp1y ?? curr.y);
+            const pe = toScreenPt(curr.x, curr.y);
+            d += ` C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${pe.x} ${pe.y}`;
+          }
+          return (
+            <g>
+              <path d={d} fill="none" stroke="#2f80ed" strokeWidth="2" />
+              {nodes.map((n, i) => {
                 const s = toScreenPt(n.x, n.y);
-                return `${s.x},${s.y}`;
-              }).join(' ')}
-              fill="none"
-              stroke="#2f80ed"
-              strokeWidth="2"
-            />
-            {previewOverlay.penNodes.map((n, i) => {
-              const s = toScreenPt(n.x, n.y);
-              return <circle key={i} cx={s.x} cy={s.y} r={i === 0 ? 7 : 5} fill="#fff" stroke="#2f80ed" strokeWidth="2" />;
-            })}
-          </g>
-        )}
+                const c1 = n.cp1x !== undefined && n.cp1y !== undefined ? toScreenPt(n.cp1x, n.cp1y) : null;
+                const c2 = n.cp2x !== undefined && n.cp2y !== undefined ? toScreenPt(n.cp2x, n.cp2y) : null;
+                return (
+                  <g key={i}>
+                    {c1 && (
+                      <>
+                        <line x1={s.x} y1={s.y} x2={c1.x} y2={c1.y} stroke="#2f80ed" strokeWidth="1" opacity="0.65" />
+                        <circle cx={c1.x} cy={c1.y} r={3.5} fill="#2f80ed" stroke="#fff" strokeWidth="1" />
+                      </>
+                    )}
+                    {c2 && (
+                      <>
+                        <line x1={s.x} y1={s.y} x2={c2.x} y2={c2.y} stroke="#2f80ed" strokeWidth="1" opacity="0.65" />
+                        <circle cx={c2.x} cy={c2.y} r={3.5} fill="#2f80ed" stroke="#fff" strokeWidth="1" />
+                      </>
+                    )}
+                    <circle cx={s.x} cy={s.y} r={i === 0 ? 7 : 5} fill={n.type === 'smooth' ? '#2f80ed' : '#fff'} stroke="#2f80ed" strokeWidth="2" />
+                  </g>
+                );
+              })}
+            </g>
+          );
+        })()}
       </svg>
 
       {/* Floating Contextual Object Quick-Bar */}
@@ -2534,7 +3286,13 @@ export const CanvasViewport: React.FC = () => {
               startRasterTransform(activeLayerId, true);
             }}
           >
-            {lang === 'ko' ? '이동·크기 조절' : 'Transform'}
+            {lang === 'ko' ? '변형' : 'Transform'}
+          </button>
+          <button className="btn sm" onClick={() => st.copySelection()}>
+            {lang === 'ko' ? '복사' : 'Copy'}
+          </button>
+          <button className="btn sm" onClick={() => st.cutSelection()}>
+            {lang === 'ko' ? '잘라내기' : 'Cut'}
           </button>
           <button className="btn sm" onClick={() => st.fillActiveSelection()}>
             {lang === 'ko' ? '채우기' : 'Fill'}
@@ -2548,6 +3306,50 @@ export const CanvasViewport: React.FC = () => {
           <button className="btn sm" onClick={() => { engine.selection.clear(); st.bumpRender(); }}>
             {lang === 'ko' ? '해제' : 'Deselect'}
           </button>
+        </div>
+      )}
+
+      {/* Touch-friendly Pen Path Commit Bar */}
+      {previewOverlay.penNodes && previewOverlay.penNodes.length >= 2 && (
+        <div className="canvas-selbar pen-commit-bar" id="pen-commit-bar" style={{ left: '50%', bottom: 16 }}>
+          <button className="btn sm primary" onClick={() => commitPenPath(false)}>
+            <Check size={12} />{lang === 'ko' ? '완료' : 'Done'}
+          </button>
+          {previewOverlay.penNodes.length >= 3 && (
+            <button className="btn sm" onClick={() => commitPenPath(true)}>
+              <Square size={11} />{lang === 'ko' ? '닫기' : 'Close'}
+            </button>
+          )}
+          <button
+            className="btn sm"
+            onClick={() => {
+              penNodesRef.current = [];
+              setPreviewOverlay((p) => ({ ...p, penNodes: undefined }));
+            }}
+          >
+            <X size={12} />{lang === 'ko' ? '취소' : 'Cancel'}
+          </button>
+        </div>
+      )}
+
+      {/* Touch Long-Press Color Loupe */}
+      {loupe && (
+        <div
+          className="color-loupe"
+          style={{
+            left: Math.max(44, Math.min(window.innerWidth - 44, loupe.x)),
+            top: Math.max(76, loupe.y - 72),
+          }}
+        >
+          <div className="color-loupe-ring" style={{ background: loupe.hex }} />
+          <span className="color-loupe-hex mono">{loupe.hex.toUpperCase()}</span>
+        </div>
+      )}
+
+      {/* Subtle Transient Action Feedback Toast */}
+      {toastMessage && (
+        <div className="canvas-toast" id="canvas-toast" key={toastMessage.id}>
+          {toastMessage.text}
         </div>
       )}
 

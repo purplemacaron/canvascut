@@ -1,12 +1,14 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CanvasViewport } from './components/CanvasViewport';
 import { CommandPalette } from './components/CommandPalette';
+import { MobileWorkspace } from './components/MobileWorkspace';
 import { CanvasResizeModal } from './components/modals/CanvasResizeModal';
 import { ExportModal } from './components/modals/ExportModal';
 import { FilterModal } from './components/modals/FilterModal';
 import { ProjectGalleryModal } from './components/modals/ProjectGalleryModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import { RadialMenu } from './components/RadialMenu';
+import { ReferenceWindow } from './components/ReferenceWindow';
 import { RightDock } from './components/RightDock';
 import { StatusBar } from './components/StatusBar';
 import { TimelineDock } from './components/TimelineDock';
@@ -18,6 +20,18 @@ import { engine, useStudioStore } from './store/useStudioStore';
 import type { ToolId } from './types/tools';
 
 export const App: React.FC = () => {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 860px)').matches : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 860px)');
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    setIsMobile(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
   useEffect(() => {
     void useStudioStore.getState().hydrateShortcuts();
 
@@ -48,6 +62,18 @@ export const App: React.FC = () => {
         case 'edit:redo-alt':
           e.preventDefault();
           st.redo();
+          break;
+        case 'edit:copy':
+          e.preventDefault();
+          st.copySelection();
+          break;
+        case 'edit:cut':
+          e.preventDefault();
+          st.cutSelection();
+          break;
+        case 'edit:paste':
+          e.preventDefault();
+          st.pasteClipboard();
           break;
         case 'edit:select-all':
           e.preventDefault();
@@ -131,6 +157,10 @@ export const App: React.FC = () => {
           e.preventDefault();
           st.setActiveModal('filter');
           break;
+        case 'view:reference':
+          e.preventDefault();
+          st.setShowReferenceWindow(!st.showReferenceWindow);
+          break;
       }
     };
 
@@ -195,19 +225,21 @@ export const App: React.FC = () => {
   }, []);
 
   return (
-    <div className="app-shell">
-      <TopBar />
+    <div className={`app-shell ${isMobile ? 'is-mobile' : ''}`}>
+      <TopBar isMobile={isMobile} />
       <ToolOptionsBar />
       <div className="studio-body">
-        <ToolBar />
+        {!isMobile && <ToolBar />}
         <div className="studio-center">
           <CanvasViewport />
           <TimelineDock />
         </div>
-        <RightDock />
+        {!isMobile && <RightDock />}
       </div>
-      <StatusBar />
+      {!isMobile && <StatusBar />}
 
+      <MobileWorkspace isMobile={isMobile} />
+      <ReferenceWindow />
       <RadialMenu />
       <CommandPalette />
       <FilterModal />

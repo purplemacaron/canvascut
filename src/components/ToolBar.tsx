@@ -55,6 +55,15 @@ interface RailGroup {
   items: RailEntry[];
 }
 
+const GradientToolIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <path d="M3 17 L17 3" />
+    <path d="M9 21 L21 9" />
+    <path d="M15 21 L21 15" />
+  </svg>
+);
+
 const STUDIO_GROUPS: RailGroup[] = [
   {
     labelKo: '기본',
@@ -66,6 +75,7 @@ const STUDIO_GROUPS: RailGroup[] = [
       { id: 'eraser', labelKey: 'toolEraser', shortcut: 'E', icon: <Eraser size={14} /> },
       { id: 'smudge', labelKey: 'toolSmudge', shortcut: 'S', icon: <Blend size={14} /> },
       { id: 'fill', labelKey: 'toolFill', shortcut: 'G', icon: <PaintBucket size={14} /> },
+      { id: 'gradient', labelKey: 'toolGradient', shortcut: 'Shift+G', icon: <GradientToolIcon /> },
       { id: 'eyedropper', labelKey: 'toolEyedropper', shortcut: 'I', icon: <Pipette size={14} /> },
       { id: 'liquify', labelKey: 'toolLiquify', shortcut: 'Y', icon: <Waves size={14} /> },
     ],
@@ -112,6 +122,7 @@ const SIMPLE_TOOLS: ToolDef[] = [
   { id: 'eraser', labelKey: 'toolEraser', shortcut: 'E', icon: <Eraser size={16} /> },
   { id: 'smudge', labelKey: 'toolSmudge', shortcut: 'S', icon: <Blend size={16} /> },
   { id: 'fill', labelKey: 'toolFill', shortcut: 'G', icon: <PaintBucket size={16} /> },
+  { id: 'gradient', labelKey: 'toolGradient', shortcut: 'Shift+G', icon: <GradientToolIcon /> },
   { id: 'shape', labelKey: 'toolShape', shortcut: 'U', icon: <Shapes size={16} /> },
   { id: 'text', labelKey: 'toolText', shortcut: 'T', icon: <Type size={16} /> },
   { id: 'panel-knife', labelKey: 'toolPanelKnife', shortcut: 'K', icon: <Scissors size={16} /> },
@@ -126,6 +137,7 @@ const VerticalScrub: React.FC<{
   onChange: (val: number) => void;
 }> = ({ value, min, max, label, onChange }) => {
   const trackRef = useRef<HTMLDivElement>(null);
+  const draggingRef = useRef(false);
 
   const updateFromClientY = (clientY: number) => {
     const el = trackRef.current;
@@ -145,12 +157,15 @@ const VerticalScrub: React.FC<{
         className="v-slider-track"
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
+          draggingRef.current = true;
           updateFromClientY(e.clientY);
         }}
         onPointerMove={(e) => {
-          if (e.buttons !== 1) return;
+          if (!draggingRef.current) return;
           updateFromClientY(e.clientY);
         }}
+        onPointerUp={() => { draggingRef.current = false; }}
+        onPointerCancel={() => { draggingRef.current = false; }}
       >
         <div className="v-slider-fill" style={{ height: `${pct}%` }} />
       </div>

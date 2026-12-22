@@ -10,12 +10,20 @@ export const NavigatorPanel: React.FC = () => {
   const renderVersion = useStudioStore((s) => s.renderVersion);
   const historyVersion = useStudioStore((s) => s.historyVersion);
 
+  const canvasSmoothing = useStudioStore((s) => s.canvasSmoothing);
+  const showReferenceWindow = useStudioStore((s) => s.showReferenceWindow);
+  const stylusOnly = useStudioStore((s) => s.stylusOnly);
+
   const setViewport = useStudioStore((s) => s.setViewport);
   const requestFitView = useStudioStore((s) => s.requestFitView);
   const toggleCMYKProof = useStudioStore((s) => s.toggleCMYKProof);
+  const setCanvasSmoothing = useStudioStore((s) => s.setCanvasSmoothing);
+  const setShowReferenceWindow = useStudioStore((s) => s.setShowReferenceWindow);
+  const setStylusOnly = useStudioStore((s) => s.setStylusOnly);
   const jumpToHistoryIndex = useStudioStore((s) => s.jumpToHistoryIndex);
 
   const ref = useRef<HTMLCanvasElement>(null);
+  const draggingRef = useRef(false);
 
   useEffect(() => {
     const el = ref.current;
@@ -63,14 +71,17 @@ export const NavigatorPanel: React.FC = () => {
         <canvas
           ref={ref}
           title={lang === 'ko' ? '클릭·드래그로 화면 이동' : 'Click or drag to pan'}
-          style={{ maxWidth: '100%', maxHeight: 128, borderRadius: 2, boxShadow: 'var(--shadow-sm)', cursor: 'crosshair' }}
+          style={{ maxWidth: '100%', maxHeight: 128, borderRadius: 2, boxShadow: 'var(--shadow-sm)', cursor: 'crosshair', touchAction: 'none' }}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
+            draggingRef.current = true;
             panToThumbnailEvent(e);
           }}
           onPointerMove={(e) => {
-            if (e.buttons === 1) panToThumbnailEvent(e);
+            if (draggingRef.current) panToThumbnailEvent(e);
           }}
+          onPointerUp={() => { draggingRef.current = false; }}
+          onPointerCancel={() => { draggingRef.current = false; }}
         />
       </div>
 
@@ -110,6 +121,31 @@ export const NavigatorPanel: React.FC = () => {
         <button className="btn sm" onClick={requestFitView}>
           <RotateCcw size={12} />맞춤
         </button>
+      </div>
+
+      <div className="slider-row">
+        <div className="slider-row-head"><span>{t(lang, 'displayAA')}</span></div>
+        <div className="prop-grid-3">
+          {(['auto', 'smooth', 'crisp'] as const).map((mode) => (
+            <button
+              key={mode}
+              className={`chip ${canvasSmoothing === mode ? 'active' : ''}`}
+              onClick={() => setCanvasSmoothing(mode)}
+            >
+              {mode === 'auto' ? t(lang, 'smoothAuto') : mode === 'smooth' ? t(lang, 'smoothOn') : t(lang, 'smoothOff')}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="toggle-row">
+        <span>{t(lang, 'referenceWindow')}</span>
+        <input type="checkbox" checked={showReferenceWindow} onChange={() => setShowReferenceWindow(!showReferenceWindow)} />
+      </div>
+
+      <div className="toggle-row">
+        <span>{t(lang, 'stylusOnly')}</span>
+        <input type="checkbox" checked={stylusOnly} onChange={() => setStylusOnly(!stylusOnly)} />
       </div>
 
       <div className="toggle-row">

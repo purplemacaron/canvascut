@@ -3,6 +3,7 @@ export type ToolId =
   | 'eraser'
   | 'smudge'
   | 'fill'
+  | 'gradient'
   | 'eyedropper'
   | 'liquify'
   | 'select-rect'
@@ -26,6 +27,12 @@ export type BrushCategory = 'all' | 'ink' | 'pencil' | 'paint' | 'airbrush' | 's
 
 export type BrushTextureKind = 'none' | 'paper' | 'charcoal' | 'chalk' | 'speckle' | 'pixel';
 
+export type AntiAliasLevel = 'none' | 'weak' | 'medium' | 'strong';
+export type GradientKind = 'linear' | 'radial';
+export type GradientColorMode = 'fg-bg' | 'fg-transparent';
+export type CanvasSmoothingMode = 'auto' | 'smooth' | 'crisp';
+export type MobileSheetId = null | 'tools' | 'color' | 'brush' | 'layers' | 'properties' | 'navigator' | 'menu';
+
 export interface BrushSettings {
   size: number; // px (1..400)
   opacity: number; // 0..1
@@ -43,6 +50,7 @@ export interface BrushSettings {
   mix: number; // 0..1
   texture: BrushTextureKind;
   pixelMode: boolean;
+  antiAliasing: AntiAliasLevel;
   blendOp: 'normal' | 'erase' | 'smudge';
 }
 

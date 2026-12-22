@@ -383,6 +383,8 @@ export class Compositor {
 
       if (NATIVE_BLEND_MODES.has(layer.blendMode)) {
         ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.globalAlpha = vis.opacity;
         ctx.globalCompositeOperation = layer.blendMode as GlobalCompositeOperation;
         ctx.drawImage(layerScratch, 0, 0);
