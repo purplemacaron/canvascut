@@ -8,8 +8,10 @@ import {
   Eraser,
   Frame,
   Hand,
+  ImagePlus,
   Lasso,
   Layers,
+  Maximize,
   MessageSquare,
   MousePointer2,
   Move,
@@ -38,47 +40,78 @@ interface ToolDef {
   icon: React.ReactNode;
 }
 
-const STUDIO_GROUPS: ToolDef[][] = [
-  [
-    { id: 'brush', labelKey: 'toolBrush', shortcut: 'B', icon: <Brush size={14} /> },
-    { id: 'eraser', labelKey: 'toolEraser', shortcut: 'E', icon: <Eraser size={14} /> },
-    { id: 'smudge', labelKey: 'toolSmudge', shortcut: 'S', icon: <Blend size={14} /> },
-    { id: 'fill', labelKey: 'toolFill', shortcut: 'G', icon: <PaintBucket size={14} /> },
-    { id: 'liquify', labelKey: 'toolLiquify', shortcut: 'Y', icon: <Waves size={14} /> },
-    { id: 'eyedropper', labelKey: 'toolEyedropper', shortcut: 'I', icon: <Pipette size={14} /> },
-  ],
-  [
-    { id: 'vector-select', labelKey: 'toolVectorSelect', shortcut: 'V', icon: <MousePointer2 size={14} /> },
-    { id: 'node-edit', labelKey: 'toolNodeEdit', shortcut: 'A', icon: <Spline size={14} /> },
-    { id: 'pen', labelKey: 'toolPen', shortcut: 'P', icon: <PenTool size={14} /> },
-    { id: 'shape', labelKey: 'toolShape', shortcut: 'U', icon: <Shapes size={14} /> },
-    { id: 'frame', labelKey: 'toolFrame', shortcut: 'F', icon: <Frame size={14} /> },
-    { id: 'text', labelKey: 'toolText', shortcut: 'T', icon: <Type size={14} /> },
-  ],
-  [
-    { id: 'panel-knife', labelKey: 'toolPanelKnife', shortcut: 'K', icon: <Scissors size={14} /> },
-    { id: 'bubble', labelKey: 'toolBubble', shortcut: 'O', icon: <MessageSquare size={14} /> },
-  ],
-  [
-    { id: 'select-rect', labelKey: 'toolSelectRect', shortcut: 'M', icon: <BoxSelect size={14} /> },
-    { id: 'select-ellipse', labelKey: 'toolSelectEllipse', shortcut: 'J', icon: <Circle size={14} /> },
-    { id: 'lasso', labelKey: 'toolLasso', shortcut: 'L', icon: <Lasso size={14} /> },
-    { id: 'magic-wand', labelKey: 'toolMagicWand', shortcut: 'W', icon: <Wand2 size={14} /> },
-    { id: 'transform', labelKey: 'toolTransform', shortcut: 'Ctrl+T', icon: <Move size={14} /> },
-  ],
-  [
-    { id: 'hand', labelKey: 'toolHand', shortcut: 'H', icon: <Hand size={14} /> },
-    { id: 'zoom', labelKey: 'toolZoom', shortcut: 'Z', icon: <ZoomIn size={14} /> },
-    { id: 'rotate', labelKey: 'toolRotate', shortcut: 'R', icon: <RotateCw size={14} /> },
-  ],
+interface ActionDef {
+  action: 'import-image' | 'fit-view';
+  labelKo: string;
+  labelEn: string;
+  icon: React.ReactNode;
+}
+
+type RailEntry = ToolDef | ActionDef;
+
+interface RailGroup {
+  labelKo: string;
+  labelEn: string;
+  items: RailEntry[];
+}
+
+const STUDIO_GROUPS: RailGroup[] = [
+  {
+    labelKo: '기본',
+    labelEn: 'Basic',
+    items: [
+      { id: 'vector-select', labelKey: 'toolVectorSelect', shortcut: 'V', icon: <MousePointer2 size={14} /> },
+      { id: 'transform', labelKey: 'toolTransform', shortcut: 'Ctrl+T', icon: <Move size={14} /> },
+      { id: 'brush', labelKey: 'toolBrush', shortcut: 'B', icon: <Brush size={14} /> },
+      { id: 'eraser', labelKey: 'toolEraser', shortcut: 'E', icon: <Eraser size={14} /> },
+      { id: 'smudge', labelKey: 'toolSmudge', shortcut: 'S', icon: <Blend size={14} /> },
+      { id: 'fill', labelKey: 'toolFill', shortcut: 'G', icon: <PaintBucket size={14} /> },
+      { id: 'eyedropper', labelKey: 'toolEyedropper', shortcut: 'I', icon: <Pipette size={14} /> },
+      { id: 'liquify', labelKey: 'toolLiquify', shortcut: 'Y', icon: <Waves size={14} /> },
+    ],
+  },
+  {
+    labelKo: '도형·글',
+    labelEn: 'Vector',
+    items: [
+      { id: 'shape', labelKey: 'toolShape', shortcut: 'U', icon: <Shapes size={14} /> },
+      { id: 'text', labelKey: 'toolText', shortcut: 'T', icon: <Type size={14} /> },
+      { id: 'pen', labelKey: 'toolPen', shortcut: 'P', icon: <PenTool size={14} /> },
+      { id: 'node-edit', labelKey: 'toolNodeEdit', shortcut: 'A', icon: <Spline size={14} /> },
+      { id: 'frame', labelKey: 'toolFrame', shortcut: 'F', icon: <Frame size={14} /> },
+      { action: 'import-image', labelKo: '이미지 추가', labelEn: 'Import Image', icon: <ImagePlus size={14} /> },
+    ],
+  },
+  {
+    labelKo: '만화',
+    labelEn: 'Comic',
+    items: [
+      { id: 'panel-knife', labelKey: 'toolPanelKnife', shortcut: 'K', icon: <Scissors size={14} /> },
+      { id: 'bubble', labelKey: 'toolBubble', shortcut: 'O', icon: <MessageSquare size={14} /> },
+    ],
+  },
+  {
+    labelKo: '선택·뷰',
+    labelEn: 'Select',
+    items: [
+      { id: 'select-rect', labelKey: 'toolSelectRect', shortcut: 'M', icon: <BoxSelect size={14} /> },
+      { id: 'select-ellipse', labelKey: 'toolSelectEllipse', shortcut: 'J', icon: <Circle size={14} /> },
+      { id: 'lasso', labelKey: 'toolLasso', shortcut: 'L', icon: <Lasso size={14} /> },
+      { id: 'magic-wand', labelKey: 'toolMagicWand', shortcut: 'W', icon: <Wand2 size={14} /> },
+      { id: 'hand', labelKey: 'toolHand', shortcut: 'H', icon: <Hand size={14} /> },
+      { id: 'zoom', labelKey: 'toolZoom', shortcut: 'Z', icon: <ZoomIn size={14} /> },
+      { id: 'rotate', labelKey: 'toolRotate', shortcut: 'R', icon: <RotateCw size={14} /> },
+      { action: 'fit-view', labelKo: '화면 맞춤', labelEn: 'Fit View', icon: <Maximize size={14} /> },
+    ],
+  },
 ];
 
 const SIMPLE_TOOLS: ToolDef[] = [
+  { id: 'vector-select', labelKey: 'toolVectorSelect', shortcut: 'V', icon: <MousePointer2 size={16} /> },
   { id: 'brush', labelKey: 'toolBrush', shortcut: 'B', icon: <Brush size={16} /> },
   { id: 'eraser', labelKey: 'toolEraser', shortcut: 'E', icon: <Eraser size={16} /> },
   { id: 'smudge', labelKey: 'toolSmudge', shortcut: 'S', icon: <Blend size={16} /> },
   { id: 'fill', labelKey: 'toolFill', shortcut: 'G', icon: <PaintBucket size={16} /> },
-  { id: 'vector-select', labelKey: 'toolVectorSelect', shortcut: 'V', icon: <MousePointer2 size={16} /> },
   { id: 'shape', labelKey: 'toolShape', shortcut: 'U', icon: <Shapes size={16} /> },
   { id: 'text', labelKey: 'toolText', shortcut: 'T', icon: <Type size={16} /> },
   { id: 'panel-knife', labelKey: 'toolPanelKnife', shortcut: 'K', icon: <Scissors size={16} /> },
@@ -140,7 +173,11 @@ export const ToolBar: React.FC = () => {
   const updateBrushSettings = useStudioStore((s) => s.updateBrushSettings);
   const setSimplePopover = useStudioStore((s) => s.setSimplePopover);
   const openRadialMenu = useStudioStore((s) => s.openRadialMenu);
+  const requestFitView = useStudioStore((s) => s.requestFitView);
+  const importImageFile = useStudioStore((s) => s.importImageFile);
   const shortcuts = useStudioStore((s) => s.shortcuts);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const toolShortcutLabel = (id: ToolId, fallback: string) => {
     const combo = shortcuts[`tool:${id}` as ShortcutActionId];
@@ -228,21 +265,50 @@ export const ToolBar: React.FC = () => {
 
   return (
     <aside className="toolrail" id="studio-tool-rail">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void importImageFile(f);
+          e.target.value = '';
+        }}
+      />
+
       {STUDIO_GROUPS.map((group, gi) => (
         <React.Fragment key={gi}>
           {gi > 0 && <div className="toolrail-sep" />}
+          <span className="toolrail-group-label">{lang === 'ko' ? group.labelKo : group.labelEn}</span>
           <div className="toolrail-grid">
-            {group.map((tool) => {
-              const sc = toolShortcutLabel(tool.id, tool.shortcut);
+            {group.items.map((entry, ei) => {
+              if ('action' in entry) {
+                return (
+                  <button
+                    key={entry.action}
+                    id={`tool-action-${entry.action}`}
+                    className="tool-btn"
+                    title={lang === 'ko' ? entry.labelKo : entry.labelEn}
+                    onClick={() => {
+                      if (entry.action === 'import-image') fileInputRef.current?.click();
+                      else requestFitView();
+                    }}
+                  >
+                    {entry.icon}
+                  </button>
+                );
+              }
+              const sc = toolShortcutLabel(entry.id, entry.shortcut);
               return (
                 <button
-                  key={tool.id}
-                  id={`tool-${tool.id}`}
-                  className={`tool-btn ${activeTool === tool.id ? 'active' : ''}`}
-                  title={sc ? `${t(lang, tool.labelKey)} (${sc})` : t(lang, tool.labelKey)}
-                  onClick={() => setActiveTool(tool.id)}
+                  key={`${entry.id}-${ei}`}
+                  id={`tool-${entry.id}`}
+                  className={`tool-btn ${activeTool === entry.id ? 'active' : ''}`}
+                  title={sc ? `${t(lang, entry.labelKey)} (${sc})` : t(lang, entry.labelKey)}
+                  onClick={() => setActiveTool(entry.id)}
                 >
-                  {tool.icon}
+                  {entry.icon}
                 </button>
               );
             })}

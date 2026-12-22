@@ -45,7 +45,8 @@ export type ShortcutActionId =
   | 'view:flip-h'
   | 'view:flip-v'
   | 'view:timeline'
-  | 'view:filter';
+  | 'view:filter'
+  | 'canvas:resize';
 
 export type ShortcutMap = Record<ShortcutActionId, string>;
 
@@ -66,7 +67,7 @@ export const SHORTCUT_ACTIONS: ShortcutActionDef[] = [
   { id: 'tool:fill', category: 'tool', labelKo: '채우기', labelEn: 'Paint Bucket', defaultKey: 'g' },
   { id: 'tool:liquify', category: 'tool', labelKo: '리퀴파이', labelEn: 'Liquify', defaultKey: 'y' },
   { id: 'tool:eyedropper', category: 'tool', labelKo: '스포이드', labelEn: 'Eyedropper', defaultKey: 'i' },
-  { id: 'tool:vector-select', category: 'tool', labelKo: '벡터 선택', labelEn: 'Select Vector', defaultKey: 'v' },
+  { id: 'tool:vector-select', category: 'tool', labelKo: '선택 · 크기 조절', labelEn: 'Select & Resize', defaultKey: 'v' },
   { id: 'tool:node-edit', category: 'tool', labelKo: '노드 편집', labelEn: 'Node Edit', defaultKey: 'a' },
   { id: 'tool:pen', category: 'tool', labelKo: '펜 (베지어)', labelEn: 'Pen', defaultKey: 'p' },
   { id: 'tool:shape', category: 'tool', labelKo: '도형', labelEn: 'Shape', defaultKey: 'u' },
@@ -89,7 +90,7 @@ export const SHORTCUT_ACTIONS: ShortcutActionDef[] = [
   { id: 'color:swap', category: 'brush', labelKo: '전경/배경색 전환', labelEn: 'Swap Colors', defaultKey: 'x' },
   { id: 'color:transparent', category: 'brush', labelKo: '투명색 페인팅', labelEn: 'Transparent Paint', defaultKey: 'c' },
 
-  // Edit & Selection (7)
+  // Edit & Selection (8)
   { id: 'edit:undo', category: 'edit', labelKo: '실행 취소', labelEn: 'Undo', defaultKey: 'mod+z' },
   { id: 'edit:redo', category: 'edit', labelKo: '다시 실행', labelEn: 'Redo', defaultKey: 'mod+y' },
   { id: 'edit:redo-alt', category: 'edit', labelKo: '다시 실행 (보조)', labelEn: 'Redo (Alt)', defaultKey: 'mod+shift+z' },
@@ -97,6 +98,7 @@ export const SHORTCUT_ACTIONS: ShortcutActionDef[] = [
   { id: 'edit:deselect', category: 'edit', labelKo: '선택 해제', labelEn: 'Deselect', defaultKey: 'mod+d' },
   { id: 'edit:invert-selection', category: 'edit', labelKo: '선택 반전', labelEn: 'Invert Selection', defaultKey: 'mod+shift+i' },
   { id: 'edit:clear', category: 'edit', labelKo: '삭제 / 레이어 비우기', labelEn: 'Delete / Clear', defaultKey: 'delete' },
+  { id: 'canvas:resize', category: 'edit', labelKo: '캔버스 크기 조정', labelEn: 'Resize Canvas', defaultKey: 'mod+alt+c', allowInInput: true },
 
   // File & Windows (5)
   { id: 'file:open', category: 'file', labelKo: '프로젝트 열기', labelEn: 'Open Project', defaultKey: 'mod+o', allowInInput: true },

@@ -12,12 +12,20 @@ import {
 } from '../data/shortcuts';
 import { BrushEngine } from '../engine/BrushEngine';
 import { BufferManager } from '../engine/BufferManager';
-import { createComicLayoutPreset } from '../engine/ComicEngine';
+import { createComicLayoutPreset, splitComicPanel } from '../engine/ComicEngine';
 import { Compositor } from '../engine/Compositor';
 import { HistoryManager, TimelapseRecorder } from '../engine/HistoryManager';
 import { LiquifyEngine } from '../engine/LiquifyEngine';
+import { hexToRgb } from '../engine/math';
 import { SelectionEngine } from '../engine/SelectionEngine';
-import { alignObjects, autoLayoutObjects, distributeObjects, performBooleanOp } from '../engine/VectorEngine';
+import {
+  getAnchorOffset,
+  getComicPanelBounds,
+  moveComicPanel,
+  resizeImageCanvas,
+  type Anchor9,
+} from '../engine/TransformEngine';
+import { alignObjects, autoLayoutObjects, distributeObjects, moveVectorObject, performBooleanOp } from '../engine/VectorEngine';
 import { serializeDocument } from '../storage/exporters';
 import { loadProjectFromDB, loadSetting, saveProjectToDB, saveSetting } from '../storage/projectDB';
 import {
@@ -29,6 +37,7 @@ import {
   type BlendMode,
   type BubbleStyle,
   type CanvasCutDocument,
+  type ComicPanel,
   type Layer,
   type LayerType,
   type SerializedCanvasCutFile,
@@ -123,9 +132,13 @@ export interface StudioState {
   palettes: PaletteCollection[];
   activePaletteId: string;
 
-  // Vector / Bubble Selection
+  // Vector / Bubble / Comic Panel Selection
   selectedObjectIds: string[];
   selectedBubbleId: string | null;
+  selectedPanelRef: { layerId: string; panelId: string } | null;
+  linkComicGutters: boolean;
+  resizingCanvasFrame: boolean;
+  rasterTransformTrigger: number;
   smartGuides: SmartGuide[];
 
   // Viewport
@@ -174,6 +187,9 @@ export interface StudioState {
   setBubbleStyle: (style: BubbleStyle) => void;
   setFillOptions: (patch: Partial<{ fillTolerance: number; fillExpand: number; fillSampleAll: boolean }>) => void;
   setComicGutter: (gutter: number) => void;
+  setLinkComicGutters: (link: boolean) => void;
+  setResizingCanvasFrame: (active: boolean) => void;
+  triggerRasterTransform: () => void;
 
   setPrimaryColor: (hex: string) => void;
   setSecondaryColor: (hex: string) => void;
@@ -204,10 +220,14 @@ export interface StudioState {
   // Document & Layer Actions
   renameDocument: (name: string) => void;
   setBackgroundColor: (color: string) => void;
+  resizeCanvas: (newWidth: number, newHeight: number, mode: 'scale' | 'crop', anchor?: Anchor9) => void;
+  importImageFile: (file: File | Blob, customName?: string) => Promise<void>;
   toggleCMYKProof: () => void;
   updateRulers: (patch: (r: CanvasCutDocument['rulers']) => CanvasCutDocument['rulers']) => void;
   updateDoc: (updater: (doc: CanvasCutDocument) => CanvasCutDocument, pushHistoryLabel?: string) => void;
   pushRasterHistory: (label: string, bufferKey: string, rect: { x: number; y: number; w: number; h: number }, before: ImageData, after: ImageData) => void;
+  pushDocHistory: (label: string, layersBefore: Layer[]) => void;
+  jumpToHistoryIndex: (targetIdx: number) => void;
   undo: () => void;
   redo: () => void;
   captureTimelapse: (force?: boolean) => void;
@@ -219,6 +239,7 @@ export interface StudioState {
   duplicateLayer: (id: string) => void;
   mergeLayerDown: (id: string) => void;
   clearActiveLayer: () => void;
+  fillActiveSelection: () => void;
   reorderLayer: (fromId: string, toId: string) => void;
   updateLayer: (id: string, patch: Partial<Layer>, historyLabel?: string) => void;
   addAdjustmentLayer: (adj: AdjustmentData, name: string) => void;
@@ -227,6 +248,7 @@ export interface StudioState {
   setSelectedObjectIds: (ids: string[]) => void;
   addVectorObject: (obj: VectorObject) => void;
   updateVectorObject: (id: string, patch: Partial<VectorObject>, recordHistory?: boolean) => void;
+  duplicateVectorObject: (id: string) => VectorObject | null;
   deleteSelectedObjects: () => void;
   alignSelectedObjects: (mode: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom') => void;
   distributeSelectedObjects: (axis: 'x' | 'y') => void;
@@ -237,6 +259,18 @@ export interface StudioState {
   applyComicLayout: (preset: '4koma' | 'manga5' | 'action' | 'webtoon') => void;
   setSelectedBubbleId: (id: string | null) => void;
   updateSpeechBubble: (layerId: string, bubbleId: string, patch: Partial<SpeechBubble>) => void;
+  duplicateSpeechBubble: (layerId: string, bubbleId: string) => SpeechBubble | null;
+  deleteSpeechBubble: (layerId: string, bubbleId: string) => void;
+
+  setSelectedPanelRef: (ref: { layerId: string; panelId: string } | null) => void;
+  addComicPanel: (layerId?: string) => void;
+  updateComicPanel: (layerId: string, panelId: string, patch: Partial<ComicPanel>, historyLabel?: string) => void;
+  updateComicPanelsBatch: (layerId: string, panels: ComicPanel[], historyLabel?: string) => void;
+  duplicateComicPanel: (layerId: string, panelId: string) => ComicPanel | null;
+  deleteComicPanel: (layerId: string, panelId: string) => void;
+  splitComicPanelById: (layerId: string, panelId: string, dir: 'horizontal' | 'vertical') => void;
+  rectifyComicPanel: (layerId: string, panelId: string) => void;
+  applyStyleToAllPanels: (layerId: string, patch: Pick<Partial<ComicPanel>, 'borderWidth' | 'borderColor' | 'fillColor'>) => void;
 
   // Animation helpers
   setCurrentFrame: (frame: number) => void;
@@ -296,6 +330,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   selectedObjectIds: [],
   selectedBubbleId: null,
+  selectedPanelRef: null,
+  linkComicGutters: true,
+  resizingCanvasFrame: false,
+  rasterTransformTrigger: 0,
   smartGuides: [],
 
   viewport: { panX: 0, panY: 0, zoom: 0.65, rotation: 0, flipH: false, flipV: false },
@@ -305,7 +343,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   studioPreset: 'illustration',
   theme: 'dark',
   lang: 'ko',
-  activeRightTab: 'layers',
+  activeRightTab: 'color',
   showTimeline: false,
   showRadialMenu: false,
   radialPos: { x: 400, y: 300 },
@@ -390,7 +428,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   setActiveTool: (tool) => {
-    const patch: Partial<StudioState> = { activeTool: tool, editingTextLayerId: null, editingBubbleRef: null };
+    const patch: Partial<StudioState> = {
+      activeTool: tool,
+      editingTextLayerId: null,
+      editingBubbleRef: null,
+    };
+    if (tool !== 'vector-select') {
+      patch.resizingCanvasFrame = false;
+    }
+    if (tool === 'transform') {
+      patch.rasterTransformTrigger = get().rasterTransformTrigger + 1;
+    }
     if (tool === 'eraser') {
       const p = getBrushPreset('hard-eraser');
       patch.brushPresetId = p.id;
@@ -425,6 +473,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setBubbleStyle: (bubbleStyle) => set({ bubbleStyle }),
   setFillOptions: (patch) => set(patch),
   setComicGutter: (comicGutter) => set({ comicGutter }),
+  setLinkComicGutters: (linkComicGutters) => set({ linkComicGutters }),
+  setResizingCanvasFrame: (resizingCanvasFrame) => set({ resizingCanvasFrame }),
+  triggerRasterTransform: () => set((s) => ({ rasterTransformTrigger: s.rasterTransformTrigger + 1 })),
 
   setPrimaryColor: (hex) => set({ primaryColor: hex, transparentColor: false }),
   setSecondaryColor: (hex) => set({ secondaryColor: hex }),
@@ -448,7 +499,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   applyStudioPreset: (preset) => {
     set((s) => {
       if (preset === 'illustration') {
-        return { studioPreset: preset, uiMode: 'studio', activeRightTab: 'brush', showTimeline: false, activeTool: 'brush' };
+        return { studioPreset: preset, uiMode: 'studio', activeRightTab: 'color', showTimeline: false, activeTool: 'brush' };
       }
       if (preset === 'design') {
         return { studioPreset: preset, uiMode: 'studio', activeRightTab: 'properties', showTimeline: false, activeTool: 'vector-select' };
@@ -456,12 +507,23 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       if (preset === 'comic') {
         return { studioPreset: preset, uiMode: 'studio', activeRightTab: 'properties', showTimeline: false, activeTool: 'panel-knife' };
       }
+      const curFrame = s.doc.animation.currentFrame;
+      let layers = s.doc.layers;
+      if (!layers.some((l) => l.isAnimated && l.type === 'raster')) {
+        const target =
+          layers.find((l) => l.id === s.activeLayerId && l.type === 'raster') ??
+          [...layers].reverse().find((l) => l.type === 'raster');
+        if (target) {
+          engine.buffers.duplicateKey(target.id, `${target.id}:${curFrame}`);
+          layers = layers.map((l) => (l.id === target.id ? { ...l, isAnimated: true } : l));
+        }
+      }
       return {
         studioPreset: preset,
         uiMode: 'studio',
-        activeRightTab: 'layers',
+        activeRightTab: 'color',
         showTimeline: true,
-        doc: { ...s.doc, animation: { ...s.doc.animation, enabled: true } },
+        doc: { ...s.doc, layers, animation: { ...s.doc.animation, enabled: true } },
         renderVersion: s.renderVersion + 1,
       };
     });
@@ -476,11 +538,24 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   toggleLang: () => set((s) => ({ lang: s.lang === 'ko' ? 'en' : 'ko' })),
   setActiveRightTab: (activeRightTab) => set({ activeRightTab }),
   setShowTimeline: (showTimeline) =>
-    set((s) => ({
-      showTimeline,
-      doc: showTimeline ? { ...s.doc, animation: { ...s.doc.animation, enabled: true } } : s.doc,
-      renderVersion: s.renderVersion + 1,
-    })),
+    set((s) => {
+      if (!showTimeline) return { showTimeline: false };
+      let layers = s.doc.layers;
+      if (!layers.some((l) => l.isAnimated && l.type === 'raster')) {
+        const target =
+          layers.find((l) => l.id === s.activeLayerId && l.type === 'raster') ??
+          [...layers].reverse().find((l) => l.type === 'raster');
+        if (target) {
+          engine.buffers.duplicateKey(target.id, `${target.id}:${s.doc.animation.currentFrame}`);
+          layers = layers.map((l) => (l.id === target.id ? { ...l, isAnimated: true } : l));
+        }
+      }
+      return {
+        showTimeline: true,
+        doc: { ...s.doc, layers, animation: { ...s.doc.animation, enabled: true } },
+        renderVersion: s.renderVersion + 1,
+      };
+    }),
   openRadialMenu: (x, y) => set({ showRadialMenu: true, radialPos: { x, y } }),
   closeRadialMenu: () => set({ showRadialMenu: false }),
   setShowCommandPalette: (showCommandPalette) => set({ showCommandPalette }),
@@ -515,6 +590,203 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       saveStatus: 'dirty',
     }));
     scheduleAutosave(get);
+  },
+
+  resizeCanvas: (rawW, rawH, mode, anchor = 'mc') => {
+    const newWidth = Math.max(64, Math.min(6000, Math.round(rawW)));
+    const newHeight = Math.max(64, Math.min(6000, Math.round(rawH)));
+    const { doc } = get();
+    const oldW = doc.width;
+    const oldH = doc.height;
+    if (newWidth === oldW && newHeight === oldH) {
+      set({ activeModal: null, resizingCanvasFrame: false });
+      return;
+    }
+
+    const sx = newWidth / Math.max(1, oldW);
+    const sy = newHeight / Math.max(1, oldH);
+    const sf = Math.min(sx, sy);
+    const off = mode === 'crop' ? getAnchorOffset(oldW, oldH, newWidth, newHeight, anchor) : { x: 0, y: 0 };
+    const mapX = (x: number) => (mode === 'scale' ? x * sx : x + off.x);
+    const mapY = (y: number) => (mode === 'scale' ? y * sy : y + off.y);
+
+    // Resize every raster buffer and mask buffer in BufferManager
+    for (const key of engine.buffers.keys()) {
+      const buf = engine.buffers.get(key);
+      if (!buf) continue;
+      const resized = resizeImageCanvas(buf, newWidth, newHeight, mode, anchor, key.startsWith('mask:') ? '#ffffff' : undefined);
+      engine.buffers.set(key, resized);
+    }
+    engine.buffers.setDimensions(newWidth, newHeight);
+    engine.selection.resize(newWidth, newHeight);
+    engine.history.clear();
+
+    const nextLayers = doc.layers.map((l) => {
+      let next = { ...l };
+      if (l.vectorObjects) {
+        next.vectorObjects = l.vectorObjects.map((o) => {
+          if (o.kind === 'path' && o.nodes) {
+            return {
+              ...o,
+              x: mapX(o.x),
+              y: mapY(o.y),
+              width: mode === 'scale' ? o.width * sx : o.width,
+              height: mode === 'scale' ? o.height * sy : o.height,
+              strokeWidth: mode === 'scale' ? Math.max(0, o.strokeWidth * sf) : o.strokeWidth,
+              nodes: o.nodes.map((n) => ({
+                ...n,
+                x: mapX(n.x),
+                y: mapY(n.y),
+                cp1x: n.cp1x !== undefined ? mapX(n.cp1x) : undefined,
+                cp1y: n.cp1y !== undefined ? mapY(n.cp1y) : undefined,
+                cp2x: n.cp2x !== undefined ? mapX(n.cp2x) : undefined,
+                cp2y: n.cp2y !== undefined ? mapY(n.cp2y) : undefined,
+              })),
+            };
+          }
+          if (o.kind === 'line' || o.kind === 'arrow') {
+            const x1 = mapX(o.x);
+            const y1 = mapY(o.y);
+            const x2 = mapX(o.x2 ?? o.x + o.width);
+            const y2 = mapY(o.y2 ?? o.y + o.height);
+            return {
+              ...o,
+              x: x1,
+              y: y1,
+              x2,
+              y2,
+              width: Math.max(1, Math.abs(x2 - x1)),
+              height: Math.max(1, Math.abs(y2 - y1)),
+              strokeWidth: mode === 'scale' ? Math.max(0, o.strokeWidth * sf) : o.strokeWidth,
+            };
+          }
+          return {
+            ...o,
+            x: mapX(o.x),
+            y: mapY(o.y),
+            width: mode === 'scale' ? Math.max(4, o.width * sx) : o.width,
+            height: mode === 'scale' ? Math.max(4, o.height * sy) : o.height,
+            strokeWidth: mode === 'scale' ? Math.max(0, o.strokeWidth * sf) : o.strokeWidth,
+            cornerRadius: mode === 'scale' && o.cornerRadius !== undefined ? o.cornerRadius * sf : o.cornerRadius,
+          };
+        });
+      }
+      if (l.textData) {
+        const td = l.textData;
+        next.textData = {
+          ...td,
+          x: mapX(td.x),
+          y: mapY(td.y),
+          fontSize: mode === 'scale' ? Math.max(8, Math.round(td.fontSize * sf)) : td.fontSize,
+          outlineWidth: mode === 'scale' ? td.outlineWidth * sf : td.outlineWidth,
+          letterSpacing: mode === 'scale' ? td.letterSpacing * sf : td.letterSpacing,
+        };
+      }
+      if (l.comicPanels) {
+        next.comicPanels = l.comicPanels.map((p) => ({
+          ...p,
+          points: p.points.map((pt) => ({ x: mapX(pt.x), y: mapY(pt.y) })),
+          borderWidth: mode === 'scale' ? Math.max(1, p.borderWidth * sf) : p.borderWidth,
+          gutterWidth: mode === 'scale' ? Math.max(0, p.gutterWidth * sf) : p.gutterWidth,
+        }));
+      }
+      if (l.comicBubbles) {
+        next.comicBubbles = l.comicBubbles.map((b) => ({
+          ...b,
+          x: mapX(b.x),
+          y: mapY(b.y),
+          width: mode === 'scale' ? Math.max(40, b.width * sx) : b.width,
+          height: mode === 'scale' ? Math.max(30, b.height * sy) : b.height,
+          tailX: mapX(b.tailX),
+          tailY: mapY(b.tailY),
+          fontSize: mode === 'scale' ? Math.max(10, Math.round(b.fontSize * sf)) : b.fontSize,
+          strokeWidth: mode === 'scale' ? Math.max(1, b.strokeWidth * sf) : b.strokeWidth,
+        }));
+      }
+      if (l.speedlineData) {
+        const sd = l.speedlineData;
+        next.speedlineData = {
+          ...sd,
+          centerX: mapX(sd.centerX),
+          centerY: mapY(sd.centerY),
+          innerRadius: mode === 'scale' ? sd.innerRadius * sf : sd.innerRadius,
+          outerRadius: mode === 'scale' ? sd.outerRadius * sf : sd.outerRadius,
+        };
+      }
+      return next;
+    });
+
+    const nextRulers = {
+      ...doc.rulers,
+      symmetry: {
+        ...doc.rulers.symmetry,
+        centerX: mapX(doc.rulers.symmetry.centerX),
+        centerY: mapY(doc.rulers.symmetry.centerY),
+      },
+      perspective: {
+        ...doc.rulers.perspective,
+        horizonY: mapY(doc.rulers.perspective.horizonY),
+        vp1: { x: mapX(doc.rulers.perspective.vp1.x), y: mapY(doc.rulers.perspective.vp1.y) },
+        vp2: { x: mapX(doc.rulers.perspective.vp2.x), y: mapY(doc.rulers.perspective.vp2.y) },
+        vp3: { x: mapX(doc.rulers.perspective.vp3.x), y: mapY(doc.rulers.perspective.vp3.y) },
+      },
+    };
+
+    set((s) => ({
+      doc: {
+        ...s.doc,
+        width: newWidth,
+        height: newHeight,
+        layers: nextLayers,
+        rulers: nextRulers,
+        updatedAt: Date.now(),
+      },
+      activeModal: null,
+      resizingCanvasFrame: false,
+      renderVersion: s.renderVersion + 1,
+      historyVersion: s.historyVersion + 1,
+      fitTrigger: s.fitTrigger + 1,
+      saveStatus: 'dirty',
+    }));
+    scheduleAutosave(get);
+  },
+
+  importImageFile: async (file, customName) => {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Failed to load image'));
+        el.src = url;
+      });
+      const { doc } = get();
+      const rawName = customName || (file instanceof File ? file.name.replace(/\.[^.]+$/, '') : '이미지');
+      const layer = get().addLayer('raster', rawName || '이미지');
+      const buf = engine.buffers.getOrCreate(layer.id, doc.width, doc.height);
+      const ctx = buf.getContext('2d');
+      if (ctx) {
+        const scale = Math.min(1, (doc.width * 0.85) / Math.max(1, img.width), (doc.height * 0.85) / Math.max(1, img.height));
+        const dw = Math.max(1, img.width * scale);
+        const dh = Math.max(1, img.height * scale);
+        const dx = (doc.width - dw) / 2;
+        const dy = (doc.height - dh) / 2;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, dx, dy, dw, dh);
+      }
+      set((s) => ({
+        activeTool: 'vector-select',
+        activeLayerId: layer.id,
+        rasterTransformTrigger: s.rasterTransformTrigger + 1,
+        renderVersion: s.renderVersion + 1,
+        hasDrawn: true,
+        saveStatus: 'dirty',
+      }));
+      scheduleAutosave(get);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   },
 
   toggleCMYKProof: () =>
@@ -561,6 +833,33 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     scheduleAutosave(get);
   },
 
+  pushDocHistory: (label, layersBefore) => {
+    const { doc } = get();
+    engine.history.push({
+      label,
+      kind: 'doc',
+      layersBefore,
+      layersAfter: structuredClone(doc.layers),
+      bgBefore: doc.backgroundColor,
+      bgAfter: doc.backgroundColor,
+    });
+    set((s) => ({ historyVersion: s.historyVersion + 1, saveStatus: 'dirty' }));
+    scheduleAutosave(get);
+  },
+
+  jumpToHistoryIndex: (targetIdx) => {
+    const clamped = Math.max(-1, Math.min(engine.history.entries.length - 1, targetIdx));
+    let guard = 0;
+    while (engine.history.index > clamped && guard < 100) {
+      get().undo();
+      guard++;
+    }
+    while (engine.history.index < clamped && guard < 100) {
+      get().redo();
+      guard++;
+    }
+  },
+
   undo: () => {
     const next = engine.history.undo(get().doc, engine.buffers);
     if (!next) return;
@@ -591,7 +890,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     engine.timelapse.capture(rendered, force);
   },
 
-  selectLayer: (id) => set({ activeLayerId: id, editingMaskLayerId: null, selectedObjectIds: [], selectedBubbleId: null }),
+  selectLayer: (id) => set({ activeLayerId: id, editingMaskLayerId: null, selectedObjectIds: [], selectedBubbleId: null, selectedPanelRef: null }),
   toggleEditingMask: (id) =>
     set((s) => ({
       activeLayerId: id,
@@ -754,14 +1053,60 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const { doc, activeLayerId, editingMaskLayerId } = get();
     const layer = doc.layers.find((l) => l.id === activeLayerId);
     if (!layer || layer.locked || layer.type !== 'raster') return;
-    const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, editingMaskLayerId === layer.id);
+    const isMask = editingMaskLayerId === layer.id;
+    const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, isMask);
     const canvas = engine.buffers.getOrCreate(key, doc.width, doc.height);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const before = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    engine.buffers.clearKey(key, editingMaskLayerId === layer.id);
+    if (engine.selection.active && !isMask) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.drawImage(engine.selection.maskCanvas, 0, 0);
+      ctx.restore();
+    } else {
+      engine.buffers.clearKey(key, isMask);
+    }
     const after = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    get().pushRasterHistory('레이어 비우기', key, { x: 0, y: 0, w: canvas.width, h: canvas.height }, before, after);
+    get().pushRasterHistory(engine.selection.active ? '선택 영역 지우기' : '레이어 비우기', key, { x: 0, y: 0, w: canvas.width, h: canvas.height }, before, after);
+    get().bumpRender();
+  },
+
+  fillActiveSelection: () => {
+    const { doc, activeLayerId, editingMaskLayerId, primaryColor } = get();
+    let layer = doc.layers.find((l) => l.id === activeLayerId);
+    if (!layer || layer.type !== 'raster') {
+      layer = get().addLayer('raster', '드로잉 레이어');
+    }
+    if (layer.locked) return;
+    const isMask = editingMaskLayerId === layer.id;
+    const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, isMask);
+    const canvas = engine.buffers.getOrCreate(key, doc.width, doc.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const before = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const [r, g, b] = hexToRgb(primaryColor);
+    const fillHex = `rgb(${r},${g},${b})`;
+
+    if (engine.selection.active && !isMask) {
+      const tmp = document.createElement('canvas');
+      tmp.width = canvas.width;
+      tmp.height = canvas.height;
+      const tctx = tmp.getContext('2d');
+      if (tctx) {
+        tctx.drawImage(engine.selection.maskCanvas, 0, 0);
+        tctx.globalCompositeOperation = 'source-in';
+        tctx.fillStyle = fillHex;
+        tctx.fillRect(0, 0, tmp.width, tmp.height);
+        ctx.drawImage(tmp, 0, 0);
+      }
+    } else {
+      ctx.fillStyle = fillHex;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+
+    const after = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    get().pushRasterHistory('선택 영역 채우기', key, { x: 0, y: 0, w: canvas.width, h: canvas.height }, before, after);
     get().bumpRender();
   },
 
@@ -829,6 +1174,25 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       }),
       recordHistory ? '벡터 속성 변경' : undefined
     );
+  },
+
+  duplicateVectorObject: (id) => {
+    const { doc } = get();
+    const layer = doc.layers.find((l) => l.type === 'vector' && l.vectorObjects?.some((o) => o.id === id));
+    const src = layer?.vectorObjects?.find((o) => o.id === id);
+    if (!layer || !src) return null;
+    const copy = moveVectorObject(structuredClone({ ...src, id: uid('vec'), name: `${src.name} 복사` }), 24, 24);
+    get().updateDoc(
+      (d) => ({
+        ...d,
+        layers: d.layers.map((l) =>
+          l.id === layer.id ? { ...l, vectorObjects: [...(l.vectorObjects ?? []), copy] } : l
+        ),
+      }),
+      '벡터 오브젝트 복제'
+    );
+    set({ activeLayerId: layer.id, selectedObjectIds: [copy.id] });
+    return copy;
   },
 
   deleteSelectedObjects: () => {
@@ -944,6 +1308,167 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           : l
       ),
     }));
+  },
+
+  duplicateSpeechBubble: (layerId, bubbleId) => {
+    const layer = get().doc.layers.find((l) => l.id === layerId && l.comicBubbles);
+    const src = layer?.comicBubbles?.find((b) => b.id === bubbleId);
+    if (!layer || !src) return null;
+    const copy: SpeechBubble = {
+      ...structuredClone(src),
+      id: uid('bbl'),
+      x: src.x + 28,
+      y: src.y + 28,
+      tailX: src.tailX + 28,
+      tailY: src.tailY + 28,
+    };
+    get().updateLayer(layerId, { comicBubbles: [...(layer.comicBubbles ?? []), copy] }, '말풍선 복제');
+    set({ activeLayerId: layerId, selectedBubbleId: copy.id });
+    return copy;
+  },
+
+  deleteSpeechBubble: (layerId, bubbleId) => {
+    const layer = get().doc.layers.find((l) => l.id === layerId && l.comicBubbles);
+    if (!layer?.comicBubbles) return;
+    get().updateLayer(
+      layerId,
+      { comicBubbles: layer.comicBubbles.filter((b) => b.id !== bubbleId) },
+      '말풍선 삭제'
+    );
+    set({ selectedBubbleId: null });
+  },
+
+  setSelectedPanelRef: (selectedPanelRef) => set({ selectedPanelRef }),
+
+  addComicPanel: (layerId) => {
+    const { doc, comicGutter } = get();
+    const w = Math.round(doc.width * 0.36);
+    const h = Math.round(doc.height * 0.28);
+    const x = Math.round((doc.width - w) / 2);
+    const y = Math.round((doc.height - h) / 2);
+    const newPanel: ComicPanel = {
+      id: uid('pnl'),
+      points: [
+        { x, y },
+        { x: x + w, y },
+        { x: x + w, y: y + h },
+        { x, y: y + h },
+      ],
+      borderWidth: 6,
+      borderColor: '#111317',
+      fillColor: 'transparent',
+      gutterWidth: comicGutter,
+    };
+    const target = (layerId ? doc.layers.find((l) => l.id === layerId && l.type === 'comic-panel') : undefined)
+      ?? doc.layers.find((l) => l.type === 'comic-panel');
+    if (target) {
+      get().updateLayer(
+        target.id,
+        { comicPanels: [...(target.comicPanels ?? []), newPanel] },
+        '만화 컷 추가'
+      );
+      set({
+        activeLayerId: target.id,
+        selectedPanelRef: { layerId: target.id, panelId: newPanel.id },
+        selectedObjectIds: [],
+        selectedBubbleId: null,
+        activeTool: 'vector-select',
+      });
+    } else {
+      const created = get().addLayer('comic-panel', '만화 컷 프레임', { comicPanels: [newPanel] });
+      set({
+        selectedPanelRef: { layerId: created.id, panelId: newPanel.id },
+        activeTool: 'vector-select',
+      });
+    }
+  },
+
+  updateComicPanel: (layerId, panelId, patch, historyLabel) => {
+    get().updateDoc(
+      (d) => ({
+        ...d,
+        layers: d.layers.map((l) =>
+          l.id === layerId && l.comicPanels
+            ? { ...l, comicPanels: l.comicPanels.map((p) => (p.id === panelId ? { ...p, ...patch } : p)) }
+            : l
+        ),
+      }),
+      historyLabel
+    );
+  },
+
+  updateComicPanelsBatch: (layerId, panels, historyLabel) => {
+    get().updateDoc(
+      (d) => ({
+        ...d,
+        layers: d.layers.map((l) => (l.id === layerId ? { ...l, comicPanels: panels } : l)),
+      }),
+      historyLabel
+    );
+  },
+
+  duplicateComicPanel: (layerId, panelId) => {
+    const layer = get().doc.layers.find((l) => l.id === layerId && l.comicPanels);
+    const src = layer?.comicPanels?.find((p) => p.id === panelId);
+    if (!layer || !src) return null;
+    const copy = moveComicPanel(structuredClone({ ...src, id: uid('pnl') }), 32, 32);
+    get().updateLayer(layerId, { comicPanels: [...(layer.comicPanels ?? []), copy] }, '만화 컷 복제');
+    set({ activeLayerId: layerId, selectedPanelRef: { layerId, panelId: copy.id } });
+    return copy;
+  },
+
+  deleteComicPanel: (layerId, panelId) => {
+    const layer = get().doc.layers.find((l) => l.id === layerId && l.comicPanels);
+    if (!layer?.comicPanels) return;
+    get().updateLayer(
+      layerId,
+      { comicPanels: layer.comicPanels.filter((p) => p.id !== panelId) },
+      '만화 컷 삭제'
+    );
+    set({ selectedPanelRef: null });
+  },
+
+  splitComicPanelById: (layerId, panelId, dir) => {
+    const layer = get().doc.layers.find((l) => l.id === layerId && l.comicPanels);
+    const target = layer?.comicPanels?.find((p) => p.id === panelId);
+    if (!layer?.comicPanels || !target) return;
+    const b = getComicPanelBounds(target);
+    const cx = b.x + b.width / 2;
+    const cy = b.y + b.height / 2;
+    const p0 = dir === 'horizontal' ? { x: b.x - 100, y: cy } : { x: cx, y: b.y - 100 };
+    const p1 = dir === 'horizontal' ? { x: b.x + b.width + 100, y: cy } : { x: cx, y: b.y + b.height + 100 };
+    const pieces = splitComicPanel(target, p0, p1, get().comicGutter);
+    if (pieces.length < 2) return;
+    const nextPanels = layer.comicPanels.flatMap((p) => (p.id === panelId ? pieces : [p]));
+    get().updateLayer(layerId, { comicPanels: nextPanels }, dir === 'horizontal' ? '만화 컷 가로 분할' : '만화 컷 세로 분할');
+    set({ selectedPanelRef: { layerId, panelId: pieces[0].id } });
+  },
+
+  rectifyComicPanel: (layerId, panelId) => {
+    const layer = get().doc.layers.find((l) => l.id === layerId && l.comicPanels);
+    const target = layer?.comicPanels?.find((p) => p.id === panelId);
+    if (!target) return;
+    const b = getComicPanelBounds(target);
+    get().updateComicPanel(
+      layerId,
+      panelId,
+      {
+        points: [
+          { x: b.x, y: b.y },
+          { x: b.x + b.width, y: b.y },
+          { x: b.x + b.width, y: b.y + b.height },
+          { x: b.x, y: b.y + b.height },
+        ],
+      },
+      '만화 컷 직사각형화'
+    );
+  },
+
+  applyStyleToAllPanels: (layerId, patch) => {
+    const layer = get().doc.layers.find((l) => l.id === layerId && l.comicPanels);
+    if (!layer?.comicPanels) return;
+    const next = layer.comicPanels.map((p) => ({ ...p, ...patch }));
+    get().updateLayer(layerId, { comicPanels: next }, '전체 컷 스타일 적용');
   },
 
   setCurrentFrame: (frame) => {

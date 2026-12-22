@@ -10,22 +10,53 @@ import {
   Columns2,
   FlipHorizontal,
   FlipVertical,
+  Maximize2,
   MinusSquare,
+  Move,
+  Plus,
   Rows2,
   SquareDot,
   Trash2,
 } from 'lucide-react';
 import { formatShortcut } from '../data/shortcuts';
+import { getComicPanelBounds } from '../engine/TransformEngine';
 import { t } from '../i18n/translations';
-import { useStudioStore } from '../store/useStudioStore';
+import { BRUSH_PRESETS, useStudioStore } from '../store/useStudioStore';
 import type { BubbleStyle, SymmetryMode } from '../types/document';
-import type { LiquifyMode, ShapeCreationKind } from '../types/tools';
+import type { LiquifyMode, ShapeCreationKind, ToolId } from '../types/tools';
+
+const TOOL_LABEL_KEYS: Record<ToolId, string> = {
+  brush: 'toolBrush',
+  eraser: 'toolEraser',
+  smudge: 'toolSmudge',
+  fill: 'toolFill',
+  eyedropper: 'toolEyedropper',
+  liquify: 'toolLiquify',
+  'select-rect': 'toolSelectRect',
+  'select-ellipse': 'toolSelectEllipse',
+  lasso: 'toolLasso',
+  'magic-wand': 'toolMagicWand',
+  transform: 'toolTransform',
+  'vector-select': 'toolVectorSelect',
+  'node-edit': 'toolNodeEdit',
+  pen: 'toolPen',
+  shape: 'toolShape',
+  frame: 'toolFrame',
+  text: 'toolText',
+  'panel-knife': 'toolPanelKnife',
+  bubble: 'toolBubble',
+  hand: 'toolHand',
+  zoom: 'toolZoom',
+  rotate: 'toolRotate',
+};
 
 export const ToolOptionsBar: React.FC = () => {
   const uiMode = useStudioStore((s) => s.uiMode);
   const lang = useStudioStore((s) => s.lang);
   const doc = useStudioStore((s) => s.doc);
   const activeTool = useStudioStore((s) => s.activeTool);
+  const activeLayerId = useStudioStore((s) => s.activeLayerId);
+  const brushPresetId = useStudioStore((s) => s.brushPresetId);
   const brushSettings = useStudioStore((s) => s.brushSettings);
   const transparentColor = useStudioStore((s) => s.transparentColor);
   const liquifyMode = useStudioStore((s) => s.liquifyMode);
@@ -36,8 +67,12 @@ export const ToolOptionsBar: React.FC = () => {
   const fillExpand = useStudioStore((s) => s.fillExpand);
   const fillSampleAll = useStudioStore((s) => s.fillSampleAll);
   const comicGutter = useStudioStore((s) => s.comicGutter);
+  const linkComicGutters = useStudioStore((s) => s.linkComicGutters);
+  const resizingCanvasFrame = useStudioStore((s) => s.resizingCanvasFrame);
   const selectedObjectIds = useStudioStore((s) => s.selectedObjectIds);
+  const selectedPanelRef = useStudioStore((s) => s.selectedPanelRef);
 
+  const selectBrushPreset = useStudioStore((s) => s.selectBrushPreset);
   const updateBrushSettings = useStudioStore((s) => s.updateBrushSettings);
   const toggleTransparentColor = useStudioStore((s) => s.toggleTransparentColor);
   const setLiquifyMode = useStudioStore((s) => s.setLiquifyMode);
@@ -46,6 +81,11 @@ export const ToolOptionsBar: React.FC = () => {
   const setBubbleStyle = useStudioStore((s) => s.setBubbleStyle);
   const setFillOptions = useStudioStore((s) => s.setFillOptions);
   const setComicGutter = useStudioStore((s) => s.setComicGutter);
+  const setLinkComicGutters = useStudioStore((s) => s.setLinkComicGutters);
+  const setResizingCanvasFrame = useStudioStore((s) => s.setResizingCanvasFrame);
+  const setActiveModal = useStudioStore((s) => s.setActiveModal);
+  const triggerRasterTransform = useStudioStore((s) => s.triggerRasterTransform);
+  const addComicPanel = useStudioStore((s) => s.addComicPanel);
   const applyComicLayout = useStudioStore((s) => s.applyComicLayout);
   const updateRulers = useStudioStore((s) => s.updateRulers);
   const alignSelectedObjects = useStudioStore((s) => s.alignSelectedObjects);
@@ -59,12 +99,56 @@ export const ToolOptionsBar: React.FC = () => {
 
   if (uiMode === 'simple') return null;
 
+  if (resizingCanvasFrame) {
+    return (
+      <div className="optbar" id="tool-options-bar">
+        <span className="opt-tool-name" style={{ color: 'var(--accent)' }}>
+          {t(lang, 'canvasResizeTitle')}
+        </span>
+        <div className="divider-v" />
+        <span className="opt-item" style={{ color: 'var(--text-secondary)' }}>
+          {lang === 'ko'
+            ? '캔버스 테두리·모서리를 드래그해 크기 조절 (Shift 비율 고정 · Alt 콘텐츠 스케일)'
+            : 'Drag canvas edges or corners (Shift ratio lock · Alt scale content)'}
+        </span>
+        <button className="btn sm" onClick={() => setActiveModal('resize')}>
+          <Maximize2 size={12} />
+          {lang === 'ko' ? '프리셋 · 수치 입력...' : 'Presets...'}
+        </button>
+        <button className="btn sm primary" onClick={() => setResizingCanvasFrame(false)}>
+          {lang === 'ko' ? '완료' : 'Done'}
+        </button>
+      </div>
+    );
+  }
+
   const isBrushLike = activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'smudge';
+  const activeLayer = doc.layers.find((l) => l.id === activeLayerId);
+  const selectedVec = activeLayer?.vectorObjects?.find((o) => o.id === selectedObjectIds[0]);
+  const selectedPanel = selectedPanelRef
+    ? doc.layers.find((l) => l.id === selectedPanelRef.layerId)?.comicPanels?.find((p) => p.id === selectedPanelRef.panelId)
+    : undefined;
 
   return (
     <div className="optbar" id="tool-options-bar">
+      <span className="opt-tool-name">{t(lang, TOOL_LABEL_KEYS[activeTool])}</span>
+      <div className="divider-v" />
+
       {isBrushLike && (
         <>
+          <select
+            className="select"
+            style={{ maxWidth: 112 }}
+            value={brushPresetId}
+            onChange={(e) => selectBrushPreset(e.target.value)}
+            aria-label="Brush Preset"
+          >
+            {BRUSH_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {lang === 'ko' ? p.nameKo : p.nameEn}
+              </option>
+            ))}
+          </select>
           <label className="opt-item">
             <span>{t(lang, 'size')}</span>
             <input
@@ -121,8 +205,8 @@ export const ToolOptionsBar: React.FC = () => {
               }
             >
               <option value="none">OFF</option>
-              <option value="vertical">수직 (V)</option>
-              <option value="horizontal">수평 (H)</option>
+              <option value="vertical">수직</option>
+              <option value="horizontal">수평</option>
               <option value="quadrant">4분면</option>
               <option value="radial">방사형</option>
               <option value="kaleidoscope">만화경</option>
@@ -141,9 +225,9 @@ export const ToolOptionsBar: React.FC = () => {
               }
             >
               <option value="none">OFF</option>
-              <option value="1pt">1점 투시</option>
-              <option value="2pt">2점 투시</option>
-              <option value="3pt">3점 투시</option>
+              <option value="1pt">1점</option>
+              <option value="2pt">2점</option>
+              <option value="3pt">3점</option>
             </select>
           </label>
         </>
@@ -246,14 +330,40 @@ export const ToolOptionsBar: React.FC = () => {
               {t(lang, `shape${k.charAt(0).toUpperCase()}${k.slice(1)}`)}
             </button>
           ))}
+          <span className="opt-item" style={{ color: 'var(--text-muted)' }}>
+            {lang === 'ko' ? '클릭 또는 드래그 (Shift 정사각)' : 'Click or drag (Shift 1:1)'}
+          </span>
         </>
       )}
 
-      {(activeTool === 'vector-select' || activeTool === 'node-edit' || activeTool === 'pen' || activeTool === 'frame') && (
+      {(activeTool === 'vector-select' || activeTool === 'transform' || activeTool === 'node-edit' || activeTool === 'pen' || activeTool === 'frame') && (
         <>
-          <span className="opt-item">
-            {selectedObjectIds.length > 0 ? `${selectedObjectIds.length}개 선택됨` : '드래그로 선택·이동'}
-          </span>
+          {selectedVec ? (
+            <span className="opt-item mono">
+              {selectedVec.name} · {Math.round(selectedVec.width)} × {Math.round(selectedVec.height)}
+            </span>
+          ) : selectedPanel ? (() => {
+            const b = getComicPanelBounds(selectedPanel);
+            return (
+              <span className="opt-item mono">
+                {lang === 'ko' ? '만화 컷' : 'Panel'} · {Math.round(b.width)} × {Math.round(b.height)}
+              </span>
+            );
+          })() : (
+            <span className="opt-item" style={{ color: 'var(--text-muted)' }}>
+              {lang === 'ko' ? '객체 클릭·드래그로 이동 및 크기 조절 (Alt 복제)' : 'Click any object to move or resize'}
+            </span>
+          )}
+
+          <button className="btn sm" onClick={triggerRasterTransform}>
+            <Move size={11} />
+            {lang === 'ko' ? '현재 레이어 변형 (Ctrl+T)' : 'Transform Layer'}
+          </button>
+          <button className="btn sm" onClick={() => setActiveModal('resize')}>
+            <Maximize2 size={11} />
+            {t(lang, 'resizeCanvas')}
+          </button>
+
           {selectedObjectIds.length >= 2 && (
             <>
               <div className="divider-v" />
@@ -280,9 +390,8 @@ export const ToolOptionsBar: React.FC = () => {
         </>
       )}
 
-      {activeTool === 'panel-knife' && (
+      {(activeTool === 'panel-knife' || selectedPanel) && activeTool !== 'vector-select' && (
         <>
-          <span className="opt-item">{t(lang, 'comicLayouts')}:</span>
           <button className="chip" onClick={() => applyComicLayout('4koma')}>{t(lang, 'layout4koma')}</button>
           <button className="chip" onClick={() => applyComicLayout('manga5')}>{t(lang, 'layoutManga5')}</button>
           <button className="chip" onClick={() => applyComicLayout('action')}>{t(lang, 'layoutAction')}</button>
@@ -300,7 +409,19 @@ export const ToolOptionsBar: React.FC = () => {
             />
             <span className="mono">{comicGutter}px</span>
           </label>
-          <span className="opt-item" style={{ color: 'var(--text-muted)' }}>캔버스 위를 드래그해 컷 분할</span>
+          <button className="btn sm" onClick={() => addComicPanel()}>
+            <Plus size={11} />
+            {lang === 'ko' ? '새 컷' : 'Add Panel'}
+          </button>
+          <button
+            className={`chip ${linkComicGutters ? 'active' : ''}`}
+            onClick={() => setLinkComicGutters(!linkComicGutters)}
+          >
+            {t(lang, 'linkGutters')}
+          </button>
+          <span className="opt-item" style={{ color: 'var(--text-muted)' }}>
+            {lang === 'ko' ? '드래그: 컷 분할 · 클릭: 컷 편집' : 'Drag: slice · Click: edit'}
+          </span>
         </>
       )}
 

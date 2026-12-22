@@ -73,12 +73,20 @@ export const LayersPanel: React.FC = () => {
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  const commitRename = (layerId: string) => {
+    const trimmed = renameDraft.trim();
+    if (trimmed) updateLayer(layerId, { name: trimmed }, '레이어 이름 변경');
+    setRenamingId(null);
+  };
 
   const activeLayer = doc.layers.find((l) => l.id === activeLayerId);
   const reversedLayers = [...doc.layers].reverse();
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       {activeLayer && (
         <div className="panel-section">
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -221,7 +229,7 @@ export const LayersPanel: React.FC = () => {
         {reversedLayers.map((layer) => (
           <div
             key={layer.id}
-            draggable
+            draggable={renamingId !== layer.id}
             onDragStart={() => setDragId(layer.id)}
             onDragOver={(e) => { e.preventDefault(); setDragOverId(layer.id); }}
             onDragLeave={() => setDragOverId(null)}
@@ -248,7 +256,33 @@ export const LayersPanel: React.FC = () => {
             </div>
 
             <div className="layer-meta">
-              <span className="layer-name">{layer.name}</span>
+              {renamingId === layer.id ? (
+                <input
+                  autoFocus
+                  className="input"
+                  style={{ height: 20, padding: '0 4px', fontSize: 11, width: '100%' }}
+                  value={renameDraft}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onBlur={() => commitRename(layer.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitRename(layer.id);
+                    else if (e.key === 'Escape') setRenamingId(null);
+                  }}
+                />
+              ) : (
+                <span
+                  className="layer-name"
+                  title={lang === 'ko' ? '더블클릭: 이름 변경' : 'Double-click to rename'}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    setRenamingId(layer.id);
+                    setRenameDraft(layer.name);
+                  }}
+                >
+                  {layer.name}
+                </span>
+              )}
               <span className="layer-sub">
                 <span>{blendLabel(lang, layer.blendMode)} · {Math.round(layer.opacity * 100)}%</span>
                 {layer.clippingMask && <span className="layer-badge on">CLIP</span>}

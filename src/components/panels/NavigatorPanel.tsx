@@ -13,13 +13,14 @@ export const NavigatorPanel: React.FC = () => {
   const setViewport = useStudioStore((s) => s.setViewport);
   const requestFitView = useStudioStore((s) => s.requestFitView);
   const toggleCMYKProof = useStudioStore((s) => s.toggleCMYKProof);
+  const jumpToHistoryIndex = useStudioStore((s) => s.jumpToHistoryIndex);
 
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const scale = Math.min(264 / doc.width, 160 / doc.height);
+    const scale = Math.min(248 / doc.width, 132 / doc.height);
     el.width = Math.max(1, Math.round(doc.width * scale));
     el.height = Math.max(1, Math.round(doc.height * scale));
     const rendered = engine.compositor.render(doc, { includeChecker: true });
@@ -27,25 +28,50 @@ export const NavigatorPanel: React.FC = () => {
     ctx?.drawImage(rendered, 0, 0, el.width, el.height);
   }, [doc, renderVersion]);
 
+  const panToThumbnailEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const el = ref.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const rx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const ry = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    const cx = rx * doc.width;
+    const cy = ry * doc.height;
+    setViewport({
+      panX: (doc.width / 2 - cx) * viewport.zoom,
+      panY: (doc.height / 2 - cy) * viewport.zoom,
+    });
+  };
+
   void historyVersion;
   const entries = engine.history.entries;
   const curIdx = engine.history.index;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           background: 'var(--bg-input)',
-          borderRadius: 8,
-          border: '1px solid var(--border-subtle)',
-          padding: 8,
-          minHeight: 140,
+          borderRadius: 4,
+          border: 'none',
+          padding: 6,
+          minHeight: 112,
         }}
       >
-        <canvas ref={ref} style={{ maxWidth: '100%', maxHeight: 150, borderRadius: 4, boxShadow: 'var(--shadow-sm)' }} />
+        <canvas
+          ref={ref}
+          title={lang === 'ko' ? '클릭·드래그로 화면 이동' : 'Click or drag to pan'}
+          style={{ maxWidth: '100%', maxHeight: 128, borderRadius: 2, boxShadow: 'var(--shadow-sm)', cursor: 'crosshair' }}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            panToThumbnailEvent(e);
+          }}
+          onPointerMove={(e) => {
+            if (e.buttons === 1) panToThumbnailEvent(e);
+          }}
+        />
       </div>
 
       <div className="slider-row">
@@ -56,7 +82,7 @@ export const NavigatorPanel: React.FC = () => {
           min={0.1}
           max={4}
           step={0.05}
-          value={viewport.zoom}
+          value={Math.min(4, viewport.zoom)}
           onChange={(e) => setViewport({ zoom: Number(e.target.value) })}
         />
       </div>
@@ -98,24 +124,28 @@ export const NavigatorPanel: React.FC = () => {
           <span>{t(lang, 'history')}</span>
           <span className="mono">{curIdx + 1}/{entries.length}</span>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 200, overflowY: 'auto' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 180, overflowY: 'auto' }}>
           {entries.length === 0 ? (
             <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '6px 0' }}>기록 없음</div>
           ) : (
             entries.map((entry, idx) => (
-              <div
+              <button
                 key={entry.id}
+                onClick={() => jumpToHistoryIndex(idx)}
                 style={{
+                  width: '100%',
+                  textAlign: 'left',
                   padding: '5px 8px',
-                  borderRadius: 5,
+                  borderRadius: 4,
                   fontSize: 11,
+                  border: 'none',
+                  cursor: 'pointer',
                   background: idx === curIdx ? 'var(--accent-soft)' : 'var(--bg-panel)',
-                  color: idx > curIdx ? 'var(--text-muted)' : 'var(--text-primary)',
-                  border: idx === curIdx ? '1px solid var(--accent-border)' : '1px solid transparent',
+                  color: idx === curIdx ? 'var(--accent)' : idx > curIdx ? 'var(--text-muted)' : 'var(--text-primary)',
                 }}
               >
                 {entry.label}
-              </div>
+              </button>
             ))
           )}
         </div>

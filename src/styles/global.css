@@ -63,8 +63,8 @@ button:focus-visible {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: var(--radius-pill);
+  background: var(--border-default);
+  border-radius: 2px;
 }
 
 ::-webkit-scrollbar-thumb:hover {

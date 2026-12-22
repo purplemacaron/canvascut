@@ -37,11 +37,11 @@ export const ColorPanel: React.FC = () => {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const size = 216;
+    const size = 156;
     const cx = size / 2;
     const cy = size / 2;
-    const outerR = 102;
-    const innerR = 82;
+    const outerR = 74;
+    const innerR = 59;
     ctx.clearRect(0, 0, size, size);
 
     // Hue ring
@@ -80,12 +80,12 @@ export const ColorPanel: React.FC = () => {
     const hx = cx + Math.cos(ha) * hr;
     const hy = cy + Math.sin(ha) * hr;
     ctx.beginPath();
-    ctx.arc(hx, hy, 7, 0, Math.PI * 2);
+    ctx.arc(hx, hy, 5.5, 0, Math.PI * 2);
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2;
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(hx, hy, 8.2, 0, Math.PI * 2);
+    ctx.arc(hx, hy, 6.7, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(0,0,0,0.6)';
     ctx.lineWidth = 1;
     ctx.stroke();
@@ -94,9 +94,9 @@ export const ColorPanel: React.FC = () => {
     const sx = sqX + sat * sq;
     const sy = sqY + (1 - val) * sq;
     ctx.beginPath();
-    ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+    ctx.arc(sx, sy, 5, 0, Math.PI * 2);
     ctx.strokeStyle = val > 0.5 && sat < 0.4 ? '#111' : '#fff';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.8;
     ctx.stroke();
   }, [hue, sat, val]);
 
@@ -106,19 +106,19 @@ export const ColorPanel: React.FC = () => {
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const cx = 108;
-    const cy = 108;
+    const cx = 78;
+    const cy = 78;
     const dx = x - cx;
     const dy = y - cy;
     const d = Math.hypot(dx, dy);
-    const innerR = 82;
+    const innerR = 59;
     const sq = Math.floor(innerR * 1.28);
     const sqX = cx - sq / 2;
     const sqY = cy - sq / 2;
 
     if (start) {
       e.currentTarget.setPointerCapture(e.pointerId);
-      if (d >= innerR - 2 && d <= 106) dragMode.current = 'hue';
+      if (d >= innerR - 3 && d <= 77) dragMode.current = 'hue';
       else if (x >= sqX - 6 && x <= sqX + sq + 6 && y >= sqY - 6 && y <= sqY + sq + 6) dragMode.current = 'sv';
       else dragMode.current = 'none';
     }
@@ -137,27 +137,27 @@ export const ColorPanel: React.FC = () => {
   const harmony = computeColorHarmony(primaryColor, harmonyMode);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       {/* FG / BG / Transparent bar */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <div
           style={{
             flex: 1,
-            height: 28,
-            borderRadius: 6,
+            height: 22,
+            borderRadius: 4,
             background: transparentColor ? 'repeating-conic-gradient(#555 0% 25%, #333 0% 50%) 50%/10px 10px' : primaryColor,
-            border: '1px solid var(--border-strong)',
+            border: 'none',
           }}
         />
         <button
           className="btn sm"
           onClick={swapColors}
-          style={{ width: 32, height: 28, background: secondaryColor, borderColor: 'var(--border-strong)' }}
+          style={{ width: 26, height: 22, background: secondaryColor, border: 'none' }}
           title="배경색 전환 (X)"
         />
         <button
           className={`chip ${transparentColor ? 'active' : ''}`}
-          style={{ height: 28 }}
+          style={{ height: 22 }}
           onClick={toggleTransparentColor}
         >
           {t(lang, 'transparentPaint')}
@@ -168,9 +168,9 @@ export const ColorPanel: React.FC = () => {
       <div className="color-wheel-box">
         <canvas
           ref={wheelRef}
-          width={216}
-          height={216}
-          style={{ width: 216, height: 216, cursor: 'crosshair' }}
+          width={156}
+          height={156}
+          style={{ width: 156, height: 156, cursor: 'crosshair' }}
           onPointerDown={(e) => handleWheelPointer(e, true)}
           onPointerMove={(e) => {
             if (e.buttons === 1) handleWheelPointer(e, false);
@@ -195,7 +195,10 @@ export const ColorPanel: React.FC = () => {
           </label>
           <div className="prop-field">
             <span>RGB</span>
-            <div className="input mono" style={{ display: 'flex', alignItems: 'center', fontSize: 10.5 }}>
+            <div
+              className="input mono"
+              style={{ display: 'flex', alignItems: 'center', fontSize: 10.5, whiteSpace: 'nowrap', overflow: 'hidden' }}
+            >
               {r}, {g}, {b}
             </div>
           </div>

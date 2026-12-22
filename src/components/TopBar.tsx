@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
   Film,
+  Maximize2,
   Moon,
   Redo2,
   SlidersHorizontal,
@@ -47,9 +48,11 @@ export const TopBar: React.FC = () => {
   const setShowTimeline = useStudioStore((s) => s.setShowTimeline);
   const requestFitView = useStudioStore((s) => s.requestFitView);
   const updateRulers = useStudioStore((s) => s.updateRulers);
+  const importImageFile = useStudioStore((s) => s.importImageFile);
 
   const [openMenu, setOpenMenu] = useState<MenuKey | null>(null);
   const menuBarRef = useRef<HTMLDivElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -80,7 +83,10 @@ export const TopBar: React.FC = () => {
       items: [
         { label: lang === 'ko' ? '새 문서...' : 'New...', onClick: () => setActiveModal('gallery') },
         { label: lang === 'ko' ? '최근 문서 / 열기...' : 'Open / Recent...', shortcut: formatShortcut(shortcuts['file:open']), onClick: () => setActiveModal('gallery') },
+        { label: lang === 'ko' ? '이미지 가져오기...' : 'Import Image...', onClick: () => imageInputRef.current?.click() },
         { label: lang === 'ko' ? '예제 파일 열기' : 'Open Sample', onClick: () => st.loadShowcase() },
+        { sep: true, label: '' },
+        { label: lang === 'ko' ? '캔버스 크기 조정...' : 'Resize Canvas...', shortcut: formatShortcut(shortcuts['canvas:resize']), onClick: () => setActiveModal('resize') },
         { sep: true, label: '' },
         { label: lang === 'ko' ? '저장' : 'Save', shortcut: formatShortcut(shortcuts['file:save']), onClick: () => void st.persistNow() },
         { label: lang === 'ko' ? '내보내기...' : 'Export...', shortcut: formatShortcut(shortcuts['file:export']), onClick: () => setActiveModal('export') },
@@ -151,7 +157,19 @@ export const TopBar: React.FC = () => {
 
   return (
     <header className="topbar" id="studio-topbar">
-      {/* Left: Brand, Menus, Title */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void importImageFile(f);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Left: Brand, Menus, Title, Resize */}
       <div className="topbar-group">
         <div className="brand-mark">
           <img src="./logo.png" alt="CanvasCut" className="brand-icon" />
@@ -212,6 +230,16 @@ export const TopBar: React.FC = () => {
           />
           {saveStatus === 'dirty' && <span className="doc-dirty-mark">*</span>}
         </div>
+
+        <button
+          id="btn-canvas-resize"
+          className="btn ghost sm"
+          title={shortcuts['canvas:resize'] ? `${t(lang, 'canvasResizeTitle')} (${formatShortcut(shortcuts['canvas:resize'])})` : t(lang, 'canvasResizeTitle')}
+          onClick={() => setActiveModal('resize')}
+        >
+          <Maximize2 size={12} />
+          <span>{t(lang, 'resizeCanvas')}</span>
+        </button>
       </div>
 
       {/* Center: Single unified flat mode bar */}

@@ -72,7 +72,7 @@ export type StudioPreset = 'illustration' | 'design' | 'comic' | 'animation';
 export type ThemeMode = 'dark' | 'light';
 export type Lang = 'ko' | 'en';
 export type RightPanelTab = 'color' | 'brush' | 'layers' | 'properties' | 'navigator';
-export type ActiveModal = null | 'filter' | 'export' | 'gallery' | 'shortcuts';
+export type ActiveModal = null | 'filter' | 'export' | 'gallery' | 'shortcuts' | 'resize';
 
 export interface SmartGuide {
   axis: 'x' | 'y';

@@ -419,7 +419,6 @@ export const FilterModal: React.FC = () => {
                         key={p.id}
                         className={`preset-card ${gradPresetId === p.id ? 'active' : ''}`}
                         onClick={() => setGradPresetId(p.id)}
-                        style={{ borderColor: gradPresetId === p.id ? 'var(--accent)' : undefined }}
                       >
                         <span style={{ fontSize: 12, fontWeight: 600 }}>{lang === 'ko' ? p.nameKo : p.nameEn}</span>
                         <div
@@ -473,11 +472,22 @@ export const FilterModal: React.FC = () => {
           </div>
         </div>
         <div className="modal-footer">
+          {!isAdjSupported && !doc.layers.some((l) => l.id === activeLayerId && l.type === 'raster') && (
+            <span style={{ marginRight: 'auto', fontSize: 11, color: 'var(--text-muted)' }}>
+              {lang === 'ko' ? '래스터 레이어에서 적용 가능' : 'Requires an active raster layer'}
+            </span>
+          )}
           <button className="btn" onClick={close}>{t(lang, 'cancel')}</button>
           {isAdjSupported && (
             <button className="btn" onClick={addAsAdjLayer}>{t(lang, 'addAsAdjLayer')}</button>
           )}
-          <button className="btn primary" onClick={applyToActiveLayer}>{t(lang, 'applyFilter')}</button>
+          <button
+            className="btn primary"
+            disabled={!isAdjSupported && !doc.layers.some((l) => l.id === activeLayerId && l.type === 'raster')}
+            onClick={applyToActiveLayer}
+          >
+            {t(lang, 'applyFilter')}
+          </button>
         </div>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { CanvasViewport } from './components/CanvasViewport';
 import { CommandPalette } from './components/CommandPalette';
+import { CanvasResizeModal } from './components/modals/CanvasResizeModal';
 import { ExportModal } from './components/modals/ExportModal';
 import { FilterModal } from './components/modals/FilterModal';
 import { ProjectGalleryModal } from './components/modals/ProjectGalleryModal';
@@ -63,11 +64,27 @@ export const App: React.FC = () => {
           engine.selection.invert();
           st.bumpRender();
           break;
-        case 'edit:clear':
-          if (st.selectedObjectIds.length > 0) st.deleteSelectedObjects();
-          else if (st.activeTool.startsWith('select') || st.activeTool === 'lasso' || st.activeTool === 'magic-wand') {
-            st.clearActiveLayer();
+        case 'edit:clear': {
+          if (st.selectedObjectIds.length > 0) {
+            st.deleteSelectedObjects();
+          } else if (st.selectedPanelRef) {
+            st.deleteComicPanel(st.selectedPanelRef.layerId, st.selectedPanelRef.panelId);
+          } else if (st.selectedBubbleId) {
+            const bl = st.doc.layers.find((l) => l.id === st.activeLayerId && l.type === 'comic-bubble');
+            if (bl) st.deleteSpeechBubble(bl.id, st.selectedBubbleId);
+          } else {
+            const al = st.doc.layers.find((l) => l.id === st.activeLayerId);
+            if (al?.type === 'text' && st.activeTool === 'vector-select') {
+              st.deleteLayer(al.id);
+            } else if (engine.selection.active || st.activeTool.startsWith('select') || st.activeTool === 'lasso' || st.activeTool === 'magic-wand') {
+              st.clearActiveLayer();
+            }
           }
+          break;
+        }
+        case 'canvas:resize':
+          e.preventDefault();
+          st.setActiveModal(st.activeModal === 'resize' ? null : 'resize');
           break;
         case 'file:open':
           e.preventDefault();
@@ -142,7 +159,6 @@ export const App: React.FC = () => {
       const combo = eventToCombo(e);
       if (!combo) return;
 
-      // Match custom shortcut map (supporting backspace alias for delete clear)
       let matched = SHORTCUT_ACTIONS.find((a) => st.shortcuts[a.id] === combo);
       if (!matched && combo === 'backspace' && st.shortcuts['edit:clear'] === 'delete') {
         matched = SHORTCUT_ACTIONS.find((a) => a.id === 'edit:clear');
@@ -153,8 +169,29 @@ export const App: React.FC = () => {
       executeAction(matched.id, e);
     };
 
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            void useStudioStore.getState().importImageFile(blob, '붙여넣은 이미지');
+            break;
+          }
+        }
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onPaste);
+    };
   }, []);
 
   return (
@@ -177,6 +214,7 @@ export const App: React.FC = () => {
       <ExportModal />
       <ProjectGalleryModal />
       <ShortcutsModal />
+      <CanvasResizeModal />
     </div>
   );
 };

@@ -22,6 +22,7 @@ export class BrushEngine {
   private targetCanvas: HTMLCanvasElement | null = null;
   private strokeLayer: HTMLCanvasElement;
   private snapshotCanvas: HTMLCanvasElement;
+  private compositeTmpCanvas: HTMLCanvasElement;
   private tipCache = new Map<string, HTMLCanvasElement>();
   private texturePatterns = new Map<BrushTextureKind, HTMLCanvasElement>();
 
@@ -40,6 +41,7 @@ export class BrushEngine {
   constructor() {
     this.strokeLayer = document.createElement('canvas');
     this.snapshotCanvas = document.createElement('canvas');
+    this.compositeTmpCanvas = document.createElement('canvas');
     this.initTextures();
   }
 
@@ -261,6 +263,8 @@ export class BrushEngine {
       this.snapshotCanvas.height = canvas.height;
       this.strokeLayer.width = canvas.width;
       this.strokeLayer.height = canvas.height;
+      this.compositeTmpCanvas.width = canvas.width;
+      this.compositeTmpCanvas.height = canvas.height;
     }
 
     const snCtx = this.snapshotCanvas.getContext('2d');
@@ -276,7 +280,8 @@ export class BrushEngine {
     else this.smudgeColor = hexToRgb(color);
 
     const isErase = settings.blendOp === 'erase' || isTransparentMode;
-    this.stamp(sample.x, sample.y, sample.pressure, color, settings, isErase, alphaLock, selection, sym);
+    this.stampDab(sample.x, sample.y, sample.pressure, color, settings, isErase, selection, sym);
+    if (!isErase) this.flushStrokeComposite(alphaLock, selection, settings.opacity);
   }
 
   continueStroke(
@@ -313,6 +318,7 @@ export class BrushEngine {
     const isErase = settings.blendOp === 'erase' || isTransparentMode;
     const step = Math.max(1, settings.size * clamp(settings.spacing, 0.04, 1.2));
     let traveled = this.residualDist;
+    let stampedAny = false;
     while (traveled + step <= segDist) {
       traveled += step;
       const t = traveled / segDist;
@@ -333,7 +339,11 @@ export class BrushEngine {
         }
       }
 
-      this.stamp(px, py, pp, color, settings, isErase, alphaLock, selection, sym);
+      this.stampDab(px, py, pp, color, settings, isErase, selection, sym);
+      stampedAny = true;
+    }
+    if (stampedAny && !isErase) {
+      this.flushStrokeComposite(alphaLock, selection, settings.opacity);
     }
     this.residualDist = traveled - segDist;
     this.lastPoint = { ...sample, x: sx, y: sy, pressure: p };
@@ -353,14 +363,13 @@ export class BrushEngine {
     return { dirtyRect: { x, y, w: x2 - x, h: y2 - y } };
   }
 
-  private stamp(
+  private stampDab(
     x: number,
     y: number,
     pressure: number,
     baseColor: string,
     settings: BrushSettings,
     isErase: boolean,
-    alphaLock: boolean,
     selection: SelectionEngine,
     sym: SymmetryRuler
   ): void {
@@ -399,13 +408,13 @@ export class BrushEngine {
     const sCtx = this.strokeLayer.getContext('2d');
 
     for (const tr of transforms) {
-      let lx = drawX - sym.centerX;
-      let ly = drawY - sym.centerY;
+      const lx = drawX - sym.centerX;
+      const ly = drawY - sym.centerY;
       // Rotate into ruler space
       const c0 = Math.cos(-symRad);
       const s0 = Math.sin(-symRad);
       let rx = lx * c0 - ly * s0;
-      let ry = lx * s0 + ly * c0;
+      const ry = lx * s0 + ly * c0;
       if (tr.mirror) rx = -rx;
       const c1 = Math.cos(tr.angle + symRad);
       const s1 = Math.sin(tr.angle + symRad);
@@ -418,22 +427,20 @@ export class BrushEngine {
         tCtx.save();
         tCtx.globalCompositeOperation = 'destination-out';
         tCtx.globalAlpha = flowAlpha * settings.opacity;
-        if (selection.active) {
-          // Respect selection mask when erasing
+        if (selection.active && sCtx) {
           const w = this.targetCanvas.width;
           const h = this.targetCanvas.height;
-          if (sCtx) {
-            sCtx.clearRect(0, 0, w, h);
-            sCtx.globalCompositeOperation = 'source-over';
-            sCtx.translate(fx, fy);
-            if (settings.angle) sCtx.rotate((settings.angle * Math.PI) / 180);
-            sCtx.drawImage(tip, -sz / 2, -sz / 2, sz, sz);
-            sCtx.setTransform(1, 0, 0, 1, 0, 0);
-            sCtx.globalCompositeOperation = 'destination-in';
-            sCtx.drawImage(selection.maskCanvas, 0, 0);
-            sCtx.globalCompositeOperation = 'source-over';
-            tCtx.drawImage(this.strokeLayer, 0, 0);
-          }
+          sCtx.clearRect(0, 0, w, h);
+          sCtx.globalCompositeOperation = 'source-over';
+          sCtx.save();
+          sCtx.translate(fx, fy);
+          if (settings.angle) sCtx.rotate((settings.angle * Math.PI) / 180);
+          sCtx.drawImage(tip, -sz / 2, -sz / 2, sz, sz);
+          sCtx.restore();
+          sCtx.globalCompositeOperation = 'destination-in';
+          sCtx.drawImage(selection.maskCanvas, 0, 0);
+          sCtx.globalCompositeOperation = 'source-over';
+          tCtx.drawImage(this.strokeLayer, 0, 0);
         } else {
           tCtx.translate(fx, fy);
           if (settings.angle) tCtx.rotate((settings.angle * Math.PI) / 180);
@@ -441,7 +448,7 @@ export class BrushEngine {
         }
         tCtx.restore();
       } else if (sCtx) {
-        // Draw into strokeLayer for opacity capping + alphaLock + selection mask cleanly
+        // Accumulate dabs into strokeLayer so opacity capping + alphaLock + selection compose cleanly
         sCtx.save();
         sCtx.globalAlpha = flowAlpha;
         if (settings.pixelMode) {
@@ -458,37 +465,51 @@ export class BrushEngine {
         sCtx.restore();
       }
     }
+  }
 
-    if (!isErase && sCtx) {
-      // Composite snapshot + clipped strokeLayer onto targetCanvas cleanly
-      tCtx.save();
-      tCtx.clearRect(0, 0, this.targetCanvas.width, this.targetCanvas.height);
-      tCtx.drawImage(this.snapshotCanvas, 0, 0);
+  private flushStrokeComposite(
+    alphaLock: boolean,
+    selection: SelectionEngine,
+    opacity: number
+  ): void {
+    if (!this.targetCanvas) return;
+    const tCtx = this.targetCanvas.getContext('2d');
+    if (!tCtx) return;
 
-      if (alphaLock || selection.active) {
-        const tmp = document.createElement('canvas');
-        tmp.width = this.targetCanvas.width;
-        tmp.height = this.targetCanvas.height;
-        const tmpCtx = tmp.getContext('2d');
-        if (tmpCtx) {
-          tmpCtx.drawImage(this.strokeLayer, 0, 0);
-          if (alphaLock) {
-            tmpCtx.globalCompositeOperation = 'destination-in';
-            tmpCtx.drawImage(this.snapshotCanvas, 0, 0);
-          }
-          if (selection.active) {
-            tmpCtx.globalCompositeOperation = 'destination-in';
-            tmpCtx.drawImage(selection.maskCanvas, 0, 0);
-          }
-          tCtx.globalAlpha = settings.opacity;
-          tCtx.drawImage(tmp, 0, 0);
-        }
-      } else {
-        tCtx.globalAlpha = settings.opacity;
-        tCtx.drawImage(this.strokeLayer, 0, 0);
+    const w = this.targetCanvas.width;
+    const h = this.targetCanvas.height;
+    tCtx.save();
+    tCtx.clearRect(0, 0, w, h);
+    tCtx.drawImage(this.snapshotCanvas, 0, 0);
+
+    if (alphaLock || selection.active) {
+      if (this.compositeTmpCanvas.width !== w || this.compositeTmpCanvas.height !== h) {
+        this.compositeTmpCanvas.width = w;
+        this.compositeTmpCanvas.height = h;
       }
-      tCtx.restore();
+      const tmpCtx = this.compositeTmpCanvas.getContext('2d');
+      if (tmpCtx) {
+        tmpCtx.save();
+        tmpCtx.globalCompositeOperation = 'source-over';
+        tmpCtx.clearRect(0, 0, w, h);
+        tmpCtx.drawImage(this.strokeLayer, 0, 0);
+        if (alphaLock) {
+          tmpCtx.globalCompositeOperation = 'destination-in';
+          tmpCtx.drawImage(this.snapshotCanvas, 0, 0);
+        }
+        if (selection.active) {
+          tmpCtx.globalCompositeOperation = 'destination-in';
+          tmpCtx.drawImage(selection.maskCanvas, 0, 0);
+        }
+        tmpCtx.restore();
+        tCtx.globalAlpha = opacity;
+        tCtx.drawImage(this.compositeTmpCanvas, 0, 0);
+      }
+    } else {
+      tCtx.globalAlpha = opacity;
+      tCtx.drawImage(this.strokeLayer, 0, 0);
     }
+    tCtx.restore();
   }
 }
 

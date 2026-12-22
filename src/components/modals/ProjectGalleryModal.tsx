@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FileImage, FolderUp, Plus, Trash2, X } from 'lucide-react';
 import { CANVAS_PRESETS } from '../../data/canvasPresets';
-import { importPSD, loadImageFileToCanvas, parseProjectFile } from '../../storage/exporters';
+import { importPSD, parseProjectFile } from '../../storage/exporters';
 import { deleteProjectFromDB, listProjectsFromDB } from '../../storage/projectDB';
 import { engine, useStudioStore } from '../../store/useStudioStore';
 import type { ProjectSummary } from '../../types/document';
@@ -48,15 +48,7 @@ export const ProjectGalleryModal: React.FC = () => {
         const psdDoc = await importPSD(file, engine.buffers);
         useStudioStore.getState().replaceDocument(psdDoc);
       } else if (lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.webp') || lower.endsWith('.svg')) {
-        const canvas = await loadImageFileToCanvas(file);
-        const layer = useStudioStore.getState().addLayer('raster', file.name);
-        const target = engine.buffers.getOrCreate(layer.id, useStudioStore.getState().doc.width, useStudioStore.getState().doc.height);
-        const ctx = target.getContext('2d');
-        const scale = Math.min(target.width / canvas.width, target.height / canvas.height, 1);
-        const dw = canvas.width * scale;
-        const dh = canvas.height * scale;
-        ctx?.drawImage(canvas, (target.width - dw) / 2, (target.height - dh) / 2, dw, dh);
-        useStudioStore.getState().bumpRender();
+        await useStudioStore.getState().importImageFile(file);
         close();
       } else {
         setImportError('지원하지 않는 형식입니다 (.ccut, .psd, .png, .jpg, .webp, .svg)');

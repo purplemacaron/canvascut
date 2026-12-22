@@ -328,20 +328,45 @@ export class Compositor {
           clipCtx.drawImage(layerScratch, 0, 0);
 
           const singleScratch = this.buffers.getScratch('singleClip', width, height);
+          const clipStep = this.buffers.getScratch('clipStep', width, height);
           while (nextIdx < doc.layers.length && doc.layers[nextIdx].clippingMask) {
             const cl = doc.layers[nextIdx];
             const cvis = isLayerVisible(cl);
             if (cvis.visible && cvis.opacity > 0.001 && this.renderLayerContent(cl, doc, singleScratch, frame)) {
-              clipCtx.save();
-              clipCtx.globalAlpha = cvis.opacity;
-              clipCtx.globalCompositeOperation = 'source-atop';
-              if (NATIVE_BLEND_MODES.has(cl.blendMode)) {
-                // Approximate blend while keeping base alpha by compositing into clipped buffer
+              if (cl.blendMode === 'source-over') {
+                clipCtx.save();
+                clipCtx.globalAlpha = cvis.opacity;
+                clipCtx.globalCompositeOperation = 'source-atop';
                 clipCtx.drawImage(singleScratch, 0, 0);
+                clipCtx.restore();
               } else {
-                clipCtx.drawImage(singleScratch, 0, 0);
+                const stepCtx = clipStep.getContext('2d');
+                if (stepCtx) {
+                  stepCtx.save();
+                  stepCtx.globalCompositeOperation = 'source-over';
+                  stepCtx.globalAlpha = 1;
+                  stepCtx.clearRect(0, 0, width, height);
+                  stepCtx.drawImage(clipScratch, 0, 0);
+                  if (NATIVE_BLEND_MODES.has(cl.blendMode)) {
+                    stepCtx.globalAlpha = cvis.opacity;
+                    stepCtx.globalCompositeOperation = cl.blendMode as GlobalCompositeOperation;
+                    stepCtx.drawImage(singleScratch, 0, 0);
+                  } else {
+                    compositeCustomBlendMode(stepCtx, singleScratch, cl.blendMode, cvis.opacity);
+                  }
+                  stepCtx.globalAlpha = 1;
+                  stepCtx.globalCompositeOperation = 'destination-in';
+                  stepCtx.drawImage(layerScratch, 0, 0);
+                  stepCtx.restore();
+
+                  clipCtx.save();
+                  clipCtx.globalCompositeOperation = 'source-over';
+                  clipCtx.globalAlpha = 1;
+                  clipCtx.clearRect(0, 0, width, height);
+                  clipCtx.drawImage(clipStep, 0, 0);
+                  clipCtx.restore();
+                }
               }
-              clipCtx.restore();
             }
             nextIdx++;
           }
