@@ -1,0 +1,17 @@
+{
+  "name": "CanvasCut Studio",
+  "short_name": "CanvasCut",
+  "description": "로컬 우선 프로 드로잉, 벡터 디자인, 만화 및 2D 애니메이션 스튜디오",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#16171a",
+  "theme_color": "#1e1f22",
+  "icons": [
+    {
+      "src": "./logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
