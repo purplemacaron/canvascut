@@ -7,7 +7,7 @@ import type {
   VectorObject,
 } from '../types/document';
 import { uid } from '../types/document';
-import type { SmartGuide } from '../types/tools';
+import type { SmartGuide, StrokeDashKind } from '../types/tools';
 import type { BufferManager } from './BufferManager';
 import { pointInPolygon } from './math';
 
@@ -254,21 +254,219 @@ export function moveVectorObject(obj: VectorObject, dx: number, dy: number): Vec
   return { ...obj, x: obj.x + dx, y: obj.y + dy };
 }
 
+export function dashArrayFromKind(kind: StrokeDashKind, strokeW: number): number[] {
+  const sw = Math.max(1, strokeW);
+  if (kind === 'dashed') return [Math.max(8, sw * 3), Math.max(6, sw * 2)];
+  if (kind === 'dotted') return [Math.max(2, sw), Math.max(4, sw * 2)];
+  return [];
+}
+
+export function dashKindFromArray(dash?: number[]): StrokeDashKind {
+  if (!dash || dash.length === 0) return 'solid';
+  if (dash.length >= 2 && dash[0] <= dash[1] * 0.75) return 'dotted';
+  return 'dashed';
+}
+
+export function computePathBounds(nodes: BezierNode[]): Rect {
+  if (nodes.length === 0) return { x: 0, y: 0, width: 1, height: 1 };
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const n of nodes) {
+    if (n.x < minX) minX = n.x;
+    if (n.y < minY) minY = n.y;
+    if (n.x > maxX) maxX = n.x;
+    if (n.y > maxY) maxY = n.y;
+  }
+  return { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+}
+
+export function convertShapeToPathNodes(obj: VectorObject): BezierNode[] {
+  if (obj.kind === 'path' && obj.nodes?.length) return obj.nodes.map((n) => ({ ...n }));
+  const { x, y, width: w, height: h } = obj;
+  if (obj.kind === 'line' || obj.kind === 'arrow') {
+    return [
+      { x, y, type: 'corner' },
+      { x: obj.x2 ?? x + w, y: obj.y2 ?? y + h, type: 'corner' },
+    ];
+  }
+  if (obj.kind === 'ellipse') {
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const rx = w / 2;
+    const ry = h / 2;
+    const k = 0.55228475;
+    return [
+      { x: cx, y: cy - ry, cp1x: cx - rx * k, cp1y: cy - ry, cp2x: cx + rx * k, cp2y: cy - ry, type: 'smooth' },
+      { x: cx + rx, y: cy, cp1x: cx + rx, cp1y: cy - ry * k, cp2x: cx + rx, cp2y: cy + ry * k, type: 'smooth' },
+      { x: cx, y: cy + ry, cp1x: cx + rx * k, cp1y: cy + ry, cp2x: cx - rx * k, cp2y: cy + ry, type: 'smooth' },
+      { x: cx - rx, y: cy, cp1x: cx - rx, cp1y: cy + ry * k, cp2x: cx - rx, cp2y: cy - ry * k, type: 'smooth' },
+    ];
+  }
+  if (obj.kind === 'polygon') {
+    const sides = Math.max(3, Math.round(obj.sides ?? 6));
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    return Array.from({ length: sides }, (_, i) => {
+      const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
+      return { x: cx + Math.cos(a) * (w / 2), y: cy + Math.sin(a) * (h / 2), type: 'corner' as const };
+    });
+  }
+  if (obj.kind === 'star') {
+    const n = Math.max(3, Math.round(obj.points ?? 5));
+    const inner = obj.innerRatio ?? 0.45;
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    return Array.from({ length: n * 2 }, (_, i) => {
+      const a = (i / (n * 2)) * Math.PI * 2 - Math.PI / 2;
+      const m = i % 2 === 0 ? 1 : inner;
+      return { x: cx + Math.cos(a) * (w / 2) * m, y: cy + Math.sin(a) * (h / 2) * m, type: 'corner' as const };
+    });
+  }
+  // rect / frame
+  return [
+    { x, y, type: 'corner' },
+    { x: x + w, y, type: 'corner' },
+    { x: x + w, y: y + h, type: 'corner' },
+    { x, y: y + h, type: 'corner' },
+  ];
+}
+
+function pointToSegDist(pt: Point, a: Point, b: Point): number {
+  const vx = b.x - a.x;
+  const vy = b.y - a.y;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq < 1e-6) return Math.hypot(pt.x - a.x, pt.y - a.y);
+  const t = Math.max(0, Math.min(1, ((pt.x - a.x) * vx + (pt.y - a.y) * vy) / lenSq));
+  return Math.hypot(pt.x - (a.x + t * vx), pt.y - (a.y + t * vy));
+}
+
+function sampleCubicDist(pt: Point, p0: Point, p1: Point, p2: Point, p3: Point): number {
+  let minD = Infinity;
+  let prev = p0;
+  const steps = 16;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    const curr = {
+      x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+      y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y,
+    };
+    const d = pointToSegDist(pt, prev, curr);
+    if (d < minD) minD = d;
+    prev = curr;
+  }
+  return minD;
+}
+
+function toLocalPt(o: VectorObject, b: Rect, pt: Point): Point {
+  if (!o.rotation) return pt;
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  const rad = (-o.rotation * Math.PI) / 180;
+  const dx = pt.x - cx;
+  const dy = pt.y - cy;
+  return {
+    x: cx + dx * Math.cos(rad) - dy * Math.sin(rad),
+    y: cy + dx * Math.sin(rad) + dy * Math.cos(rad),
+  };
+}
+
+function hitStrokeBorder(o: VectorObject, lp: Point, b: Rect, strokeTol: number): boolean {
+  if (o.kind === 'line' || o.kind === 'arrow') {
+    const p0 = { x: o.x, y: o.y };
+    const p1 = { x: o.x2 ?? o.x + o.width, y: o.y2 ?? o.y + o.height };
+    return pointToSegDist(lp, p0, p1) <= strokeTol;
+  }
+  if (o.kind === 'rect' || o.kind === 'frame') {
+    const x1 = b.x;
+    const y1 = b.y;
+    const x2 = b.x + b.width;
+    const y2 = b.y + b.height;
+    return (
+      pointToSegDist(lp, { x: x1, y: y1 }, { x: x2, y: y1 }) <= strokeTol ||
+      pointToSegDist(lp, { x: x2, y: y1 }, { x: x2, y: y2 }) <= strokeTol ||
+      pointToSegDist(lp, { x: x2, y: y2 }, { x: x1, y: y2 }) <= strokeTol ||
+      pointToSegDist(lp, { x: x1, y: y2 }, { x: x1, y: y1 }) <= strokeTol
+    );
+  }
+  if (o.kind === 'ellipse') {
+    const rx = Math.max(1, b.width / 2);
+    const ry = Math.max(1, b.height / 2);
+    const nx = (lp.x - (b.x + rx)) / rx;
+    const ny = (lp.y - (b.y + ry)) / ry;
+    const norm = Math.hypot(nx, ny);
+    const avgR = (rx + ry) / 2;
+    return Math.abs(norm - 1) * avgR <= strokeTol;
+  }
+  if (o.kind === 'path' && o.nodes && o.nodes.length >= 2) {
+    const nodes = o.nodes;
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i - 1];
+      const c = nodes[i];
+      const d = sampleCubicDist(
+        lp,
+        { x: a.x, y: a.y },
+        { x: a.cp2x ?? a.x, y: a.cp2y ?? a.y },
+        { x: c.cp1x ?? c.x, y: c.cp1y ?? c.y },
+        { x: c.x, y: c.y }
+      );
+      if (d <= strokeTol) return true;
+    }
+    if (o.closed && nodes.length >= 3) {
+      const a = nodes[nodes.length - 1];
+      const c = nodes[0];
+      const d = sampleCubicDist(
+        lp,
+        { x: a.x, y: a.y },
+        { x: a.cp2x ?? a.x, y: a.cp2y ?? a.y },
+        { x: c.cp1x ?? c.x, y: c.cp1y ?? c.y },
+        { x: c.x, y: c.y }
+      );
+      if (d <= strokeTol) return true;
+    }
+    return false;
+  }
+  const poly = sampleObjectPolygon(o, 24);
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const c = poly[(i + 1) % poly.length];
+    if (pointToSegDist(lp, a, c) <= strokeTol) return true;
+  }
+  return false;
+}
+
 export function hitTestVectorObjects(objects: VectorObject[], pt: Point, tolerance = 8): VectorObject | null {
+  // Pass 1: filled interiors + exact stroke borders for stroke-only / open paths
   for (let i = objects.length - 1; i >= 0; i--) {
     const o = objects[i];
     if (!o.visible || o.locked) continue;
     const b = getObjectBounds(o);
-    if (
-      pt.x >= b.x - tolerance &&
-      pt.x <= b.x + b.width + tolerance &&
-      pt.y >= b.y - tolerance &&
-      pt.y <= b.y + b.height + tolerance
-    ) {
-      if (o.kind === 'path' && o.closed && o.nodes && o.nodes.length >= 3) {
-        if (pointInPolygon(pt, o.nodes)) return o;
-        if (o.strokeWidth > 0) return o;
-      }
+    const lp = toLocalPt(o, b, pt);
+    const strokeTol = Math.max(tolerance, (o.strokeWidth || 2) / 2 + 8);
+    const pad = Math.max(tolerance, strokeTol);
+    if (lp.x < b.x - pad || lp.x > b.x + b.width + pad || lp.y < b.y - pad || lp.y > b.y + b.height + pad) {
+      continue;
+    }
+    const isStrokeOnly = o.fill.type === 'none' || o.kind === 'line' || o.kind === 'arrow' || (o.kind === 'path' && !o.closed);
+    if (isStrokeOnly) {
+      if (hitStrokeBorder(o, lp, b, strokeTol)) return o;
+    } else if (o.kind === 'path' && o.closed && o.nodes && o.nodes.length >= 3) {
+      if (pointInPolygon(lp, o.nodes) || hitStrokeBorder(o, lp, b, strokeTol)) return o;
+    } else if (lp.x >= b.x - tolerance && lp.x <= b.x + b.width + tolerance && lp.y >= b.y - tolerance && lp.y <= b.y + b.height + tolerance) {
+      return o;
+    }
+  }
+  // Pass 2: fallback so clicking inside a hollow stroke-only shape still selects it effortlessly
+  for (let i = objects.length - 1; i >= 0; i--) {
+    const o = objects[i];
+    if (!o.visible || o.locked) continue;
+    if (o.kind === 'line' || o.kind === 'arrow' || (o.kind === 'path' && !o.closed)) continue;
+    if (o.fill.type !== 'none') continue;
+    const b = getObjectBounds(o);
+    const lp = toLocalPt(o, b, pt);
+    if (lp.x >= b.x - tolerance && lp.x <= b.x + b.width + tolerance && lp.y >= b.y - tolerance && lp.y <= b.y + b.height + tolerance) {
       return o;
     }
   }
@@ -610,13 +808,20 @@ export function exportDocumentToSVG(doc: CanvasCutDocument, buffers: BufferManag
   for (const layer of doc.layers) {
     if (!layer.visible || layer.type === 'folder' || layer.type === 'adjustment') continue;
     const op = `opacity="${layer.opacity.toFixed(3)}"`;
-    if (layer.type === 'raster') {
-      const key = buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
-      const buf = buffers.get(key);
-      if (buf) {
-        body.push(`<image ${op} width="${doc.width}" height="${doc.height}" href="${buf.toDataURL('image/png')}"/>`);
+    const key = buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
+    const buf = buffers.get(key);
+    if (buf) {
+      body.push(`<image ${op} width="${doc.width}" height="${doc.height}" href="${buf.toDataURL('image/png')}"/>`);
+    }
+    if (layer.comicPanels?.length) {
+      body.push(`<g ${op}>`);
+      for (const p of layer.comicPanels) {
+        const d = p.points.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ') + ' Z';
+        body.push(`<path d="${d}" fill="none" stroke="${esc(p.borderColor)}" stroke-width="${p.borderWidth}"/>`);
       }
-    } else if (layer.type === 'vector' && layer.vectorObjects) {
+      body.push(`</g>`);
+    }
+    if (layer.vectorObjects?.length) {
       body.push(`<g ${op}>`);
       for (const o of layer.vectorObjects) {
         if (!o.visible) continue;
@@ -640,45 +845,40 @@ export function exportDocumentToSVG(doc: CanvasCutDocument, buffers: BufferManag
           );
           fillAttr = `url(#${gid})`;
         }
-        const strokeAttr = o.strokeWidth > 0 ? `stroke="${esc(o.stroke)}" stroke-width="${o.strokeWidth}"` : 'stroke="none"';
+        const strokeParts: string[] = [];
+        if (o.strokeWidth > 0) {
+          strokeParts.push(`stroke="${esc(o.stroke)}"`, `stroke-width="${o.strokeWidth}"`);
+          if (o.strokeDash?.length) strokeParts.push(`stroke-dasharray="${o.strokeDash.join(' ')}"`);
+          if (o.strokeCap) strokeParts.push(`stroke-linecap="${o.strokeCap}"`);
+        } else {
+          strokeParts.push('stroke="none"');
+        }
+        const strokeAttr = strokeParts.join(' ');
+        const ob = getObjectBounds(o);
+        const rotAttr = o.rotation ? `transform="rotate(${o.rotation} ${(ob.x + ob.width / 2).toFixed(1)} ${(ob.y + ob.height / 2).toFixed(1)})"` : '';
         if (o.kind === 'rect' || o.kind === 'frame') {
           body.push(
-            `<rect x="${o.x}" y="${o.y}" width="${o.width}" height="${o.height}" rx="${o.cornerRadius ?? 0}" fill="${fillAttr}" ${strokeAttr} opacity="${o.opacity}"/>`
+            `<rect x="${o.x}" y="${o.y}" width="${o.width}" height="${o.height}" rx="${o.cornerRadius ?? 0}" fill="${fillAttr}" ${strokeAttr} opacity="${o.opacity}" ${rotAttr}/>`
           );
         } else if (o.kind === 'ellipse') {
           body.push(
-            `<ellipse cx="${o.x + o.width / 2}" cy="${o.y + o.height / 2}" rx="${o.width / 2}" ry="${o.height / 2}" fill="${fillAttr}" ${strokeAttr} opacity="${o.opacity}"/>`
+            `<ellipse cx="${o.x + o.width / 2}" cy="${o.y + o.height / 2}" rx="${o.width / 2}" ry="${o.height / 2}" fill="${fillAttr}" ${strokeAttr} opacity="${o.opacity}" ${rotAttr}/>`
           );
         } else if (o.kind === 'line' || o.kind === 'arrow') {
           body.push(
-            `<line x1="${o.x}" y1="${o.y}" x2="${o.x2 ?? o.x + o.width}" y2="${o.y2 ?? o.y + o.height}" ${strokeAttr} opacity="${o.opacity}"/>`
+            `<line x1="${o.x}" y1="${o.y}" x2="${o.x2 ?? o.x + o.width}" y2="${o.y2 ?? o.y + o.height}" ${strokeAttr} opacity="${o.opacity}" ${rotAttr}/>`
           );
         } else {
           const poly = sampleObjectPolygon(o, 40);
           if (poly.length > 0) {
-            const d = poly.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ') + ' Z';
-            body.push(`<path d="${d}" fill="${fillAttr}" ${strokeAttr} opacity="${o.opacity}"/>`);
+            const d = poly.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ') + (o.kind === 'path' && !o.closed ? '' : ' Z');
+            body.push(`<path d="${d}" fill="${fillAttr}" ${strokeAttr} opacity="${o.opacity}" ${rotAttr}/>`);
           }
         }
       }
       body.push(`</g>`);
-    } else if (layer.type === 'text' && layer.textData) {
-      const td = layer.textData;
-      const lines = td.text.split('\n');
-      const anchor = td.align === 'center' ? 'middle' : td.align === 'right' ? 'end' : 'start';
-      body.push(
-        `<text ${op} x="${td.x}" y="${td.y}" font-family="${esc(td.fontFamily)}" font-size="${td.fontSize}" font-weight="${td.fontWeight}" fill="${esc(td.color)}" text-anchor="${anchor}">${lines
-          .map((ln, i) => `<tspan x="${td.x}" dy="${i === 0 ? 0 : td.fontSize * td.lineHeight}">${esc(ln)}</tspan>`)
-          .join('')}</text>`
-      );
-    } else if (layer.type === 'comic-panel' && layer.comicPanels) {
-      body.push(`<g ${op}>`);
-      for (const p of layer.comicPanels) {
-        const d = p.points.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ') + ' Z';
-        body.push(`<path d="${d}" fill="none" stroke="${esc(p.borderColor)}" stroke-width="${p.borderWidth}"/>`);
-      }
-      body.push(`</g>`);
-    } else if (layer.type === 'comic-bubble' && layer.comicBubbles) {
+    }
+    if (layer.comicBubbles?.length) {
       body.push(`<g ${op}>`);
       for (const b of layer.comicBubbles) {
         body.push(
@@ -689,6 +889,24 @@ export function exportDocumentToSVG(doc: CanvasCutDocument, buffers: BufferManag
         );
       }
       body.push(`</g>`);
+    }
+    if (layer.textData) {
+      const td = layer.textData;
+      const lines = td.text.split('\n');
+      const anchor = td.align === 'center' ? 'middle' : td.align === 'right' ? 'end' : 'start';
+      const decs = [td.underline ? 'underline' : '', td.strikethrough ? 'line-through' : ''].filter(Boolean).join(' ');
+      const extraAttrs = [
+        td.italic ? 'font-style="italic"' : '',
+        decs ? `text-decoration="${decs}"` : '',
+        td.letterSpacing ? `letter-spacing="${td.letterSpacing}"` : '',
+        td.outlineWidth > 0 ? `stroke="${esc(td.outlineColor || '#ffffff')}" stroke-width="${td.outlineWidth * 2}" paint-order="stroke"` : '',
+        td.opacity !== undefined && td.opacity < 1 ? `fill-opacity="${td.opacity.toFixed(3)}"` : '',
+      ].filter(Boolean).join(' ');
+      body.push(
+        `<text ${op} x="${td.x}" y="${td.y}" font-family="${esc(td.fontFamily)}" font-size="${td.fontSize}" font-weight="${td.fontWeight}" fill="${esc(td.color)}" text-anchor="${anchor}" ${extraAttrs}>${lines
+          .map((ln, i) => `<tspan x="${td.x}" dy="${i === 0 ? 0 : td.fontSize * td.lineHeight}">${esc(ln)}</tspan>`)
+          .join('')}</text>`
+      );
     }
   }
 

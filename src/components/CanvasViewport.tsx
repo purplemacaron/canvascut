@@ -9,6 +9,7 @@ import {
   Plus,
   RotateCw,
   Rows2,
+  Spline,
   Square,
   Trash2,
   X,
@@ -36,12 +37,16 @@ import {
   type TransformBox,
 } from '../engine/TransformEngine';
 import {
+  computePathBounds,
+  dashArrayFromKind,
+  dashKindFromArray,
   getObjectBounds,
   hitTestVectorObjects,
   moveVectorObject,
 } from '../engine/VectorEngine';
 import { engine, useStudioStore } from '../store/useStudioStore';
 import {
+  isDrawableLayer,
   uid,
   type BezierNode,
   type BubbleStyle,
@@ -53,6 +58,7 @@ import {
   type TextLayerData,
   type VectorObject,
 } from '../types/document';
+import { NumberField } from './NumberField';
 import { setStatusCursorCoords } from './StatusBar';
 
 const HANDLE_CURSORS: Record<HandleId, string> = {
@@ -70,6 +76,45 @@ function anchorFromHandle(handle: HandleId): Anchor9 {
   const v = handle.includes('n') ? 'b' : handle.includes('s') ? 't' : 'm';
   const h = handle.includes('w') ? 'r' : handle.includes('e') ? 'l' : 'c';
   return `${v}${h}` as Anchor9;
+}
+
+function rotatePt(p: Point, cx: number, cy: number, deg: number): Point {
+  if (!deg) return p;
+  const rad = (deg * Math.PI) / 180;
+  const dx = p.x - cx;
+  const dy = p.y - cy;
+  return {
+    x: cx + dx * Math.cos(rad) - dy * Math.sin(rad),
+    y: cy + dx * Math.sin(rad) + dy * Math.cos(rad),
+  };
+}
+
+function toWorldVecPt(vec: VectorObject, local: Point): Point {
+  if (!vec.rotation) return local;
+  const b = getObjectBounds(vec);
+  return rotatePt(local, b.x + b.width / 2, b.y + b.height / 2, vec.rotation);
+}
+
+function bakeVecNodesToWorld(vec: VectorObject): BezierNode[] {
+  const nodes = vec.nodes ?? [];
+  if (!vec.rotation) return nodes.map((n) => ({ ...n }));
+  const b = getObjectBounds(vec);
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  return nodes.map((n) => {
+    const p = rotatePt({ x: n.x, y: n.y }, cx, cy, vec.rotation);
+    const cp1 = n.cp1x !== undefined && n.cp1y !== undefined ? rotatePt({ x: n.cp1x, y: n.cp1y }, cx, cy, vec.rotation) : null;
+    const cp2 = n.cp2x !== undefined && n.cp2y !== undefined ? rotatePt({ x: n.cp2x, y: n.cp2y }, cx, cy, vec.rotation) : null;
+    return {
+      ...n,
+      x: p.x,
+      y: p.y,
+      cp1x: cp1 ? cp1.x : undefined,
+      cp1y: cp1 ? cp1.y : undefined,
+      cp2x: cp2 ? cp2.x : undefined,
+      cp2y: cp2 ? cp2.y : undefined,
+    };
+  });
 }
 
 function clampViewportPan(
@@ -167,6 +212,9 @@ export const CanvasViewport: React.FC = () => {
       | 'knife'
       | 'shape'
       | 'pen-drag'
+      | 'pen-node-move'
+      | 'pen-cp1-move'
+      | 'pen-cp2-move'
       | 'vec-drag'
       | 'vec-resize'
       | 'vec-rotate'
@@ -258,6 +306,7 @@ export const CanvasViewport: React.FC = () => {
   const resizingCanvasFrame = useStudioStore((s) => s.resizingCanvasFrame);
   const rasterTransformTrigger = useStudioStore((s) => s.rasterTransformTrigger);
   const smartGuides = useStudioStore((s) => s.smartGuides);
+  const selectedNodeIndex = useStudioStore((s) => s.selectedNodeIndex);
   const hasDrawn = useStudioStore((s) => s.hasDrawn);
   const editingTextLayerId = useStudioStore((s) => s.editingTextLayerId);
   const editingBubbleRef = useStudioStore((s) => s.editingBubbleRef);
@@ -270,6 +319,7 @@ export const CanvasViewport: React.FC = () => {
   const setHasDrawn = useStudioStore((s) => s.setHasDrawn);
   const setEditingTextLayer = useStudioStore((s) => s.setEditingTextLayer);
   const setEditingBubbleRef = useStudioStore((s) => s.setEditingBubbleRef);
+  const setSelectedNodeIndex = useStudioStore((s) => s.setSelectedNodeIndex);
   const updateLayer = useStudioStore((s) => s.updateLayer);
   const updateSpeechBubble = useStudioStore((s) => s.updateSpeechBubble);
   const updateRulers = useStudioStore((s) => s.updateRulers);
@@ -500,7 +550,7 @@ export const CanvasViewport: React.FC = () => {
       const st = useStudioStore.getState();
       const lid = targetLayerId ?? st.activeLayerId;
       const layer = st.doc.layers.find((l) => l.id === lid);
-      if (!layer || layer.type !== 'raster' || layer.locked) return false;
+      if (!isDrawableLayer(layer) || layer.locked) return false;
       const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, st.doc.animation.currentFrame, false);
       const target = engine.buffers.get(key);
       if (!target) return false;
@@ -550,7 +600,7 @@ export const CanvasViewport: React.FC = () => {
     lastTransformTriggerRef.current = rasterTransformTrigger;
     const st = useStudioStore.getState();
     const layer = st.doc.layers.find((l) => l.id === st.activeLayerId);
-    if (layer?.type === 'raster' && !layer.locked) {
+    if (isDrawableLayer(layer) && !layer.locked) {
       startRasterTransform(layer.id, true);
     }
   }, [rasterTransformTrigger, startRasterTransform]);
@@ -575,7 +625,7 @@ export const CanvasViewport: React.FC = () => {
     }
   }, [doc.id]);
 
-  // Spacebar panning, Enter/Escape handling, and Arrow key nudging
+  // Spacebar panning, Enter/Escape/Backspace handling, and Arrow key nudging
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -616,6 +666,28 @@ export const CanvasViewport: React.FC = () => {
           return;
         }
       }
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        if (penNodesRef.current.length > 0 && e.key === 'Backspace') {
+          e.preventDefault();
+          const next = penNodesRef.current.slice(0, -1);
+          penNodesRef.current = next;
+          setPreviewOverlay((p) => ({ ...p, penNodes: next.length > 0 ? next : undefined }));
+          return;
+        }
+        if (st.activeTool === 'node-edit' && st.selectedObjectIds.length > 0 && st.selectedNodeIndex !== null) {
+          const vl = st.doc.layers.find((l) => l.id === st.activeLayerId && l.vectorObjects?.some((o) => o.id === st.selectedObjectIds[0]));
+          const obj = vl?.vectorObjects?.find((o) => o.id === st.selectedObjectIds[0]);
+          if (obj?.kind === 'path' && obj.nodes && obj.nodes.length > 2) {
+            e.preventDefault();
+            e.stopPropagation();
+            const nextNodes = obj.nodes.filter((_, idx) => idx !== st.selectedNodeIndex);
+            const bounds = computePathBounds(nextNodes);
+            st.updateVectorObject(obj.id, { nodes: nextNodes, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, true);
+            st.setSelectedNodeIndex(Math.min(st.selectedNodeIndex, nextNodes.length - 1));
+            return;
+          }
+        }
+      }
 
       // Arrow-key nudging for selected objects / text / bubbles / comic panels / raster transform
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -649,13 +721,13 @@ export const CanvasViewport: React.FC = () => {
           return;
         }
         const curLayer = st.doc.layers.find((l) => l.id === st.activeLayerId);
-        if (curLayer?.type === 'comic-bubble' && st.selectedBubbleId) {
+        if (curLayer?.comicBubbles?.length && st.selectedBubbleId) {
           e.preventDefault();
-          const b = curLayer.comicBubbles?.find((it) => it.id === st.selectedBubbleId);
+          const b = curLayer.comicBubbles.find((it) => it.id === st.selectedBubbleId);
           if (b) st.updateSpeechBubble(curLayer.id, b.id, { x: b.x + dx, y: b.y + dy, tailX: b.tailX + dx, tailY: b.tailY + dy });
           return;
         }
-        if (curLayer?.type === 'text' && curLayer.textData && st.activeTool === 'vector-select') {
+        if (curLayer?.textData && st.activeTool === 'vector-select') {
           e.preventDefault();
           st.updateLayer(curLayer.id, { textData: { ...curLayer.textData, x: curLayer.textData.x + dx, y: curLayer.textData.y + dy } });
         }
@@ -684,23 +756,34 @@ export const CanvasViewport: React.FC = () => {
     const nodes = [...penNodesRef.current];
     if (nodes.length < 2) return;
     const st = useStudioStore.getState();
-    const xs = nodes.map((n) => n.x);
-    const ys = nodes.map((n) => n.y);
+    const bounds = computePathBounds(nodes);
+    const fillMode = st.penFillMode;
+    const sw = fillMode === 'fill' ? 0 : Math.max(1, st.penStrokeWidth);
+    const strokeCol =
+      fillMode === 'both'
+        ? st.secondaryColor.toLowerCase() === st.primaryColor.toLowerCase()
+          ? '#111317'
+          : st.secondaryColor
+        : st.primaryColor;
     const obj: VectorObject = {
       id: uid('vec'),
       name: 'Bezier Path',
       kind: 'path',
-      x: Math.min(...xs),
-      y: Math.min(...ys),
-      width: Math.max(10, Math.max(...xs) - Math.min(...xs)),
-      height: Math.max(10, Math.max(...ys) - Math.min(...ys)),
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
       rotation: 0,
       opacity: 1,
       blendMode: 'source-over',
-      fill: closed ? { type: 'solid', color: st.primaryColor } : { type: 'none', color: '' },
-      stroke: st.primaryColor,
-      strokeWidth: Math.max(2, Math.round(st.brushSettings.size * 0.4)),
-      strokeDash: [],
+      fill:
+        fillMode === 'stroke' || (!closed && fillMode !== 'fill')
+          ? { type: 'none', color: st.primaryColor }
+          : { type: 'solid', color: st.primaryColor },
+      stroke: strokeCol,
+      strokeWidth: sw,
+      strokeDash: dashArrayFromKind(st.penStrokeDash, sw),
+      strokeCap: st.penStrokeCap,
       visible: true,
       closed,
       nodes,
@@ -711,11 +794,11 @@ export const CanvasViewport: React.FC = () => {
     setPreviewOverlay((p) => ({ ...p, penNodes: undefined }));
   };
 
-  const ensureRasterLayer = () => {
+  const ensureDrawableLayer = () => {
     const st = useStudioStore.getState();
     const cur = st.doc.layers.find((l) => l.id === st.activeLayerId);
-    if (cur && cur.type === 'raster') return cur;
-    return st.addLayer('raster', '드로잉 레이어');
+    if (isDrawableLayer(cur)) return cur;
+    return st.addLayer('raster');
   };
 
   const sampleCanvasHex = (pt: Point): string => {
@@ -948,7 +1031,7 @@ export const CanvasViewport: React.FC = () => {
 
     // Brush / Eraser / Smudge
     if (activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'smudge') {
-      const layer = ensureRasterLayer();
+      const layer = ensureDrawableLayer();
       if (layer.locked) {
         stNow.showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
         return;
@@ -1032,7 +1115,7 @@ export const CanvasViewport: React.FC = () => {
 
     // Gradient tool
     if (activeTool === 'gradient') {
-      const layer = ensureRasterLayer();
+      const layer = ensureDrawableLayer();
       if (layer.locked) {
         stNow.showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
         return;
@@ -1058,7 +1141,7 @@ export const CanvasViewport: React.FC = () => {
 
     // Liquify
     if (activeTool === 'liquify') {
-      const layer = ensureRasterLayer();
+      const layer = ensureDrawableLayer();
       if (layer.locked) {
         stNow.showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
         return;
@@ -1081,7 +1164,7 @@ export const CanvasViewport: React.FC = () => {
 
     // Paint Bucket
     if (activeTool === 'fill') {
-      const layer = ensureRasterLayer();
+      const layer = ensureDrawableLayer();
       if (layer.locked) {
         stNow.showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
         return;
@@ -1142,7 +1225,7 @@ export const CanvasViewport: React.FC = () => {
         sample = refCanvas;
       } else if (st.fillSampleMode === 'current') {
         const al = doc.layers.find((l) => l.id === activeLayerId);
-        if (al?.type === 'raster') {
+        if (isDrawableLayer(al)) {
           const key = engine.buffers.getBufferKey(al.id, al.isAnimated, doc.animation.currentFrame, false);
           sample = engine.buffers.getOrCreate(key, doc.width, doc.height);
         } else {
@@ -1179,7 +1262,7 @@ export const CanvasViewport: React.FC = () => {
       return;
     }
 
-    // Speech Bubble creator -> auto-switch to select so handles show immediately
+    // Speech Bubble creator -> attach to active drawable layer (no forced layer type)
     if (activeTool === 'bubble') {
       const st = useStudioStore.getState();
       const newBubble: SpeechBubble = {
@@ -1201,26 +1284,22 @@ export const CanvasViewport: React.FC = () => {
         textColor: '#111317',
         vertical: false,
       };
-      const existing = doc.layers.find((l) => l.id === activeLayerId && l.type === 'comic-bubble')
-        ?? doc.layers.find((l) => l.type === 'comic-bubble');
-      if (existing) {
-        updateLayer(existing.id, { comicBubbles: [...(existing.comicBubbles ?? []), newBubble] }, '말풍선 추가');
-        st.selectLayer(existing.id);
-        st.setSelectedBubbleId(newBubble.id);
-      } else {
-        st.addLayer('comic-bubble', '말풍선', { comicBubbles: [newBubble] });
-      }
+      const active = doc.layers.find((l) => l.id === activeLayerId);
+      const target = isDrawableLayer(active) && !active.locked ? active : st.addLayer('raster');
+      updateLayer(target.id, { comicBubbles: [...(target.comicBubbles ?? []), newBubble] }, '말풍선 추가');
+      st.selectLayer(target.id);
+      st.setSelectedBubbleId(newBubble.id);
       st.setActiveTool('vector-select');
       setHasDrawn(true);
       return;
     }
 
-    // Text tool: click existing text (cross-layer) or create & open inline editor
+    // Text tool: click existing text (cross-layer) or place using textDefaults
     if (activeTool === 'text') {
       const st = useStudioStore.getState();
       for (let i = doc.layers.length - 1; i >= 0; i--) {
         const l = doc.layers[i];
-        if (!l.visible || l.locked || l.type !== 'text' || !l.textData) continue;
+        if (!l.visible || l.locked || !l.textData) continue;
         if (hitTestTextLayer(l.textData, pt, 12 / viewport.zoom)) {
           e.preventDefault();
           st.selectLayer(l.id);
@@ -1230,27 +1309,28 @@ export const CanvasViewport: React.FC = () => {
         }
       }
       e.preventDefault();
-      const created = st.addLayer('text', '텍스트', {
-        textData: {
-          text: '텍스트 입력',
-          x: pt.x,
-          y: pt.y,
-          fontSize: 52,
-          fontFamily: "'Pretendard Variable', 'Pretendard', sans-serif",
-          fontWeight: 700,
-          italic: false,
-          color: primaryColor,
-          align: 'left',
-          letterSpacing: 0,
-          lineHeight: 1.25,
-          outlineWidth: 0,
-          outlineColor: '#ffffff',
-          vertical: false,
-          rotation: 0,
-        },
-      });
+      const td: TextLayerData = {
+        ...st.textDefaults,
+        text: lang === 'ko' ? '텍스트 입력' : 'Type text',
+        x: pt.x,
+        y: pt.y,
+        color: st.textDefaults.color || primaryColor,
+      };
+      const active = doc.layers.find((l) => l.id === activeLayerId);
+      let targetLayerId: string;
+      if (isDrawableLayer(active) && !active.locked && !active.textData) {
+        updateLayer(active.id, { textData: td }, '텍스트 추가');
+        targetLayerId = active.id;
+        st.setSelectedObjectIds([]);
+        st.setSelectedBubbleId(null);
+        st.setSelectedPanelRef(null);
+      } else {
+        const created = st.addLayer('raster', undefined, { textData: td });
+        targetLayerId = created.id;
+      }
       st.setActiveTool('vector-select');
-      requestAnimationFrame(() => setEditingTextLayer(created.id));
+      setHasDrawn(true);
+      requestAnimationFrame(() => setEditingTextLayer(targetLayerId));
       return;
     }
 
@@ -1327,10 +1407,12 @@ export const CanvasViewport: React.FC = () => {
         const layer = doc.layers[i];
         if (!layer.visible || layer.locked) continue;
 
-        if (layer.type === 'vector' && layer.vectorObjects?.length) {
+        if (layer.vectorObjects?.length) {
           const hit = hitTestVectorObjects(layer.vectorObjects, pt, 10 / viewport.zoom);
           if (hit) {
             if (st.activeLayerId !== layer.id) st.selectLayer(layer.id);
+            st.setSelectedBubbleId(null);
+            st.setSelectedPanelRef(null);
             let targetObj = hit;
             if (e.altKey) {
               const dup = st.duplicateVectorObject(hit.id);
@@ -1358,9 +1440,12 @@ export const CanvasViewport: React.FC = () => {
           }
         }
 
-        if (layer.type === 'text' && layer.textData) {
+        if (layer.textData) {
           if (hitTestTextLayer(layer.textData, pt, 10 / viewport.zoom)) {
             if (st.activeLayerId !== layer.id) st.selectLayer(layer.id);
+            st.setSelectedObjectIds([]);
+            st.setSelectedBubbleId(null);
+            st.setSelectedPanelRef(null);
             e.currentTarget.setPointerCapture(e.pointerId);
             setIsDragging(true);
             gesture.current = {
@@ -1377,12 +1462,14 @@ export const CanvasViewport: React.FC = () => {
           }
         }
 
-        if (layer.type === 'comic-bubble' && layer.comicBubbles?.length) {
+        if (layer.comicBubbles?.length) {
           const hitB = [...layer.comicBubbles].reverse().find(
             (b) => Math.abs(pt.x - b.x) < b.width / 2 + 8 && Math.abs(pt.y - b.y) < b.height / 2 + 8
           );
           if (hitB) {
             if (st.activeLayerId !== layer.id) st.selectLayer(layer.id);
+            st.setSelectedObjectIds([]);
+            st.setSelectedPanelRef(null);
             let targetB = hitB;
             if (e.altKey) {
               const dup = st.duplicateSpeechBubble(layer.id, hitB.id);
@@ -1407,7 +1494,7 @@ export const CanvasViewport: React.FC = () => {
           }
         }
 
-        if (layer.type === 'comic-panel' && layer.comicPanels?.length) {
+        if (layer.comicPanels?.length) {
           const hit = hitTestComicPanels(layer.comicPanels, pt, 12 / viewport.zoom, 10 / viewport.zoom);
           if (hit) {
             const origPanel = layer.comicPanels.find((p) => p.id === hit.panelId);
@@ -1415,6 +1502,8 @@ export const CanvasViewport: React.FC = () => {
 
             if (hit.kind === 'vertex') {
               if (st.activeLayerId !== layer.id) st.selectLayer(layer.id);
+              st.setSelectedObjectIds([]);
+              st.setSelectedBubbleId(null);
               st.setSelectedPanelRef({ layerId: layer.id, panelId: hit.panelId });
               e.currentTarget.setPointerCapture(e.pointerId);
               setIsDragging(true);
@@ -1433,6 +1522,8 @@ export const CanvasViewport: React.FC = () => {
             }
             if (hit.kind === 'edge') {
               if (st.activeLayerId !== layer.id) st.selectLayer(layer.id);
+              st.setSelectedObjectIds([]);
+              st.setSelectedBubbleId(null);
               st.setSelectedPanelRef({ layerId: layer.id, panelId: hit.panelId });
               e.currentTarget.setPointerCapture(e.pointerId);
               setIsDragging(true);
@@ -1455,7 +1546,7 @@ export const CanvasViewport: React.FC = () => {
           }
         }
 
-        if (layer.type === 'raster' && activeTool !== 'node-edit') {
+        if (isDrawableLayer(layer) && activeTool !== 'node-edit') {
           const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
           const buf = engine.buffers.get(key);
           if (buf && hitTestRasterPixel(buf, pt, Math.max(6, 8 / viewport.zoom))) {
@@ -1647,6 +1738,54 @@ export const CanvasViewport: React.FC = () => {
         penNodesRef.current = next;
         setPreviewOverlay((p) => ({ ...p, penNodes: next }));
       }
+      return;
+    }
+
+    if (g.kind === 'pen-node-move' && g.nodeIndex !== undefined) {
+      const next = penNodesRef.current.map((n, i) => {
+        if (i !== g.nodeIndex) return n;
+        const dx = pt.x - n.x;
+        const dy = pt.y - n.y;
+        return {
+          ...n,
+          x: pt.x,
+          y: pt.y,
+          cp1x: n.cp1x !== undefined ? n.cp1x + dx : undefined,
+          cp1y: n.cp1y !== undefined ? n.cp1y + dy : undefined,
+          cp2x: n.cp2x !== undefined ? n.cp2x + dx : undefined,
+          cp2y: n.cp2y !== undefined ? n.cp2y + dy : undefined,
+        };
+      });
+      penNodesRef.current = next;
+      setPreviewOverlay((p) => ({ ...p, penNodes: next }));
+      updateHud(e.clientX, e.clientY, `X ${Math.round(pt.x)}  Y ${Math.round(pt.y)}`);
+      return;
+    }
+
+    if ((g.kind === 'pen-cp1-move' || g.kind === 'pen-cp2-move') && g.nodeIndex !== undefined) {
+      const isCp1 = g.kind === 'pen-cp1-move';
+      const next = penNodesRef.current.map((n, i) => {
+        if (i !== g.nodeIndex) return n;
+        const mirrored = n.type === 'smooth' && !e.altKey;
+        const dx = pt.x - n.x;
+        const dy = pt.y - n.y;
+        if (isCp1) {
+          return {
+            ...n,
+            cp1x: pt.x,
+            cp1y: pt.y,
+            ...(mirrored ? { cp2x: n.x - dx, cp2y: n.y - dy } : {}),
+          };
+        }
+        return {
+          ...n,
+          cp2x: pt.x,
+          cp2y: pt.y,
+          ...(mirrored ? { cp1x: n.x - dx, cp1y: n.y - dy } : {}),
+        };
+      });
+      penNodesRef.current = next;
+      setPreviewOverlay((p) => ({ ...p, penNodes: next }));
       return;
     }
 
@@ -1989,29 +2128,48 @@ export const CanvasViewport: React.FC = () => {
     }
 
     if (g.kind === 'node-drag' && g.origVec?.nodes && g.nodeIndex !== undefined) {
-      const orig = g.origVec.nodes[g.nodeIndex];
-      const dx = pt.x - orig.x;
-      const dy = pt.y - orig.y;
-      const nextNodes = g.origVec.nodes.map((n, i) =>
-        i === g.nodeIndex
-          ? {
-              ...n,
-              x: pt.x,
-              y: pt.y,
-              cp1x: n.cp1x !== undefined ? n.cp1x + dx : undefined,
-              cp1y: n.cp1y !== undefined ? n.cp1y + dy : undefined,
-              cp2x: n.cp2x !== undefined ? n.cp2x + dx : undefined,
-              cp2y: n.cp2y !== undefined ? n.cp2y + dy : undefined,
-            }
-          : n
+      const baseNodes = g.origVec.rotation ? bakeVecNodesToWorld(g.origVec) : g.origVec.nodes;
+      const orig = baseNodes[g.nodeIndex];
+      const nextNodes = baseNodes.map((n, i) => {
+        if (i !== g.nodeIndex) return n;
+        if (e.altKey) {
+          const dx = pt.x - orig.x;
+          const dy = pt.y - orig.y;
+          return {
+            ...n,
+            type: 'smooth' as const,
+            cp2x: pt.x,
+            cp2y: pt.y,
+            cp1x: orig.x - dx,
+            cp1y: orig.y - dy,
+          };
+        }
+        const dx = pt.x - orig.x;
+        const dy = pt.y - orig.y;
+        return {
+          ...n,
+          x: pt.x,
+          y: pt.y,
+          cp1x: n.cp1x !== undefined ? n.cp1x + dx : undefined,
+          cp1y: n.cp1y !== undefined ? n.cp1y + dy : undefined,
+          cp2x: n.cp2x !== undefined ? n.cp2x + dx : undefined,
+          cp2y: n.cp2y !== undefined ? n.cp2y + dy : undefined,
+        };
+      });
+      const bounds = computePathBounds(nextNodes);
+      st.updateVectorObject(
+        g.origVec.id,
+        { nodes: nextNodes, rotation: 0, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+        false
       );
-      st.updateVectorObject(g.origVec.id, { nodes: nextNodes }, false);
+      updateHud(e.clientX, e.clientY, e.altKey ? `곡선 핸들 조절` : `X ${Math.round(pt.x)}  Y ${Math.round(pt.y)}`);
       return;
     }
 
     if ((g.kind === 'node-cp1' || g.kind === 'node-cp2') && g.origVec?.nodes && g.nodeIndex !== undefined) {
       const isCp1 = g.kind === 'node-cp1';
-      const nextNodes = g.origVec.nodes.map((n, i) => {
+      const baseNodes = g.origVec.rotation ? bakeVecNodesToWorld(g.origVec) : g.origVec.nodes;
+      const nextNodes = baseNodes.map((n, i) => {
         if (i !== g.nodeIndex) return n;
         const mirrored = n.type === 'smooth' && !e.altKey;
         const dx = pt.x - n.x;
@@ -2031,7 +2189,12 @@ export const CanvasViewport: React.FC = () => {
           ...(mirrored ? { cp1x: n.x - dx, cp1y: n.y - dy } : {}),
         };
       });
-      st.updateVectorObject(g.origVec.id, { nodes: nextNodes }, false);
+      const bounds = computePathBounds(nextNodes);
+      st.updateVectorObject(
+        g.origVec.id,
+        { nodes: nextNodes, rotation: 0, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+        false
+      );
     }
   };
 
@@ -2095,7 +2258,13 @@ export const CanvasViewport: React.FC = () => {
     setHudText(null);
     setSmartGuides([]);
 
-    if (g.kind === 'eyedropper-loupe' || g.kind === 'pen-drag') {
+    if (
+      g.kind === 'eyedropper-loupe' ||
+      g.kind === 'pen-drag' ||
+      g.kind === 'pen-node-move' ||
+      g.kind === 'pen-cp1-move' ||
+      g.kind === 'pen-cp2-move'
+    ) {
       return;
     }
 
@@ -2243,7 +2412,7 @@ export const CanvasViewport: React.FC = () => {
         // Short click with knife tool selects the comic panel for instant editing
         for (let i = st.doc.layers.length - 1; i >= 0; i--) {
           const l = st.doc.layers[i];
-          if (!l.visible || l.type !== 'comic-panel' || !l.comicPanels?.length) continue;
+          if (!l.visible || !l.comicPanels?.length) continue;
           const hit = hitTestComicPanels(l.comicPanels, g.startCanvas, 14 / viewport.zoom, 10 / viewport.zoom);
           if (hit) {
             st.selectLayer(l.id);
@@ -2254,8 +2423,11 @@ export const CanvasViewport: React.FC = () => {
         return;
       }
 
-      const panelLayer = st.doc.layers.find((l) => l.type === 'comic-panel');
-      if (panelLayer?.comicPanels) {
+      const active = st.doc.layers.find((l) => l.id === st.activeLayerId);
+      const panelLayer = active?.comicPanels?.length
+        ? active
+        : st.doc.layers.find((l) => Boolean(l.comicPanels?.length));
+      if (panelLayer?.comicPanels?.length) {
         const nextPanels = panelLayer.comicPanels.flatMap((pnl) =>
           splitComicPanel(pnl, g.startCanvas, g.currCanvas, st.comicGutter)
         );
@@ -2263,28 +2435,35 @@ export const CanvasViewport: React.FC = () => {
         st.selectLayer(panelLayer.id);
         st.setSelectedPanelRef({ layerId: panelLayer.id, panelId: nextPanels[0]?.id ?? '' });
       } else {
-        const created = st.addLayer('comic-panel', '만화 컷 프레임', {
-          comicPanels: splitComicPanel(
-            {
-              id: uid('pnl'),
-              points: [
-                { x: 48, y: 48 },
-                { x: doc.width - 48, y: 48 },
-                { x: doc.width - 48, y: doc.height - 48 },
-                { x: 48, y: doc.height - 48 },
-              ],
-              borderWidth: 6,
-              borderColor: '#111317',
-              fillColor: 'transparent',
-              gutterWidth: st.comicGutter,
-            },
-            g.startCanvas,
-            g.currCanvas,
-            st.comicGutter
-          ),
-        });
-        if (created.comicPanels?.[0]) {
-          st.setSelectedPanelRef({ layerId: created.id, panelId: created.comicPanels[0].id });
+        const initialPanels = splitComicPanel(
+          {
+            id: uid('pnl'),
+            points: [
+              { x: 48, y: 48 },
+              { x: doc.width - 48, y: 48 },
+              { x: doc.width - 48, y: doc.height - 48 },
+              { x: 48, y: doc.height - 48 },
+            ],
+            borderWidth: 6,
+            borderColor: '#111317',
+            fillColor: 'transparent',
+            gutterWidth: st.comicGutter,
+          },
+          g.startCanvas,
+          g.currCanvas,
+          st.comicGutter
+        );
+        if (isDrawableLayer(active) && !active.locked) {
+          updateLayer(active.id, { comicPanels: initialPanels }, '만화 컷 분할');
+          st.selectLayer(active.id);
+          if (initialPanels[0]) {
+            st.setSelectedPanelRef({ layerId: active.id, panelId: initialPanels[0].id });
+          }
+        } else {
+          const created = st.addLayer('raster', undefined, { comicPanels: initialPanels });
+          if (created.comicPanels?.[0]) {
+            st.setSelectedPanelRef({ layerId: created.id, panelId: created.comicPanels[0].id });
+          }
         }
       }
       setHasDrawn(true);
@@ -2301,12 +2480,20 @@ export const CanvasViewport: React.FC = () => {
       const x = isClick ? g.startCanvas.x - w / 2 : Math.min(g.startCanvas.x, g.currCanvas.x);
       const y = isClick ? g.startCanvas.y - h / 2 : Math.min(g.startCanvas.y, g.currCanvas.y);
       const isFrame = activeTool === 'frame';
+      const isLinear = !isFrame && (st.shapeKind === 'line' || st.shapeKind === 'arrow');
+      const strokeWidth = isFrame
+        ? 2
+        : isLinear
+          ? Math.max(1, st.shapeStrokeWidth)
+          : st.shapeFillMode === 'fill'
+            ? 0
+            : Math.max(1, st.shapeStrokeWidth);
       const obj: VectorObject = {
         id: uid('vec'),
         name: isFrame ? 'Artboard Frame' : st.shapeKind.toUpperCase(),
         kind: isFrame ? 'frame' : st.shapeKind,
-        x: st.shapeKind === 'line' || st.shapeKind === 'arrow' ? g.startCanvas.x : x,
-        y: st.shapeKind === 'line' || st.shapeKind === 'arrow' ? g.startCanvas.y : y,
+        x: isLinear ? g.startCanvas.x : x,
+        y: isLinear ? g.startCanvas.y : y,
         width: w,
         height: h,
         x2: isClick ? g.startCanvas.x + 180 : g.currCanvas.x,
@@ -2316,14 +2503,15 @@ export const CanvasViewport: React.FC = () => {
         blendMode: 'source-over',
         fill: isFrame
           ? { type: 'solid', color: 'rgba(255,255,255,0.92)' }
-          : st.shapeKind === 'line' || st.shapeKind === 'arrow'
+          : isLinear || st.shapeFillMode === 'stroke'
             ? { type: 'none', color: '' }
             : { type: 'solid', color: primaryColor },
         stroke: isFrame ? '#2f80ed' : primaryColor,
-        strokeWidth: isFrame ? 2 : st.shapeKind === 'line' || st.shapeKind === 'arrow' ? 5 : 0,
-        strokeDash: [],
+        strokeWidth,
+        strokeDash: isFrame ? [] : dashArrayFromKind(st.shapeStrokeDash, strokeWidth),
+        strokeCap: 'round',
         visible: true,
-        cornerRadius: isFrame ? 0 : st.shapeKind === 'rect' ? 12 : 0,
+        cornerRadius: isFrame ? 0 : st.shapeKind === 'rect' ? st.shapeCornerRadius : 0,
         sides: 6,
         points: 5,
         innerRatio: 0.46,
@@ -2345,24 +2533,40 @@ export const CanvasViewport: React.FC = () => {
     }
   };
 
-  // Cross-layer double-click for instant inline editing of Text or Speech Bubbles
+  // Cross-layer double-click for instant inline editing of Text, Speech Bubbles, or Vector Paths
   const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const pt = toCanvasPt(e.clientX, e.clientY);
     const st = useStudioStore.getState();
     for (let i = doc.layers.length - 1; i >= 0; i--) {
       const l = doc.layers[i];
       if (!l.visible || l.locked) continue;
-      if (l.type === 'text' && l.textData && hitTestTextLayer(l.textData, pt, 12 / viewport.zoom)) {
+      if (l.vectorObjects?.length) {
+        const hit = hitTestVectorObjects(l.vectorObjects, pt, 10 / viewport.zoom);
+        if (hit && hit.kind === 'path') {
+          st.selectLayer(l.id);
+          st.setSelectedBubbleId(null);
+          st.setSelectedPanelRef(null);
+          st.setSelectedObjectIds([hit.id]);
+          st.setActiveTool('node-edit');
+          return;
+        }
+      }
+      if (l.textData && hitTestTextLayer(l.textData, pt, 12 / viewport.zoom)) {
         st.selectLayer(l.id);
+        st.setSelectedObjectIds([]);
+        st.setSelectedBubbleId(null);
+        st.setSelectedPanelRef(null);
         setEditingTextLayer(l.id);
         return;
       }
-      if (l.type === 'comic-bubble' && l.comicBubbles?.length) {
+      if (l.comicBubbles?.length) {
         const hitB = [...l.comicBubbles].reverse().find(
           (b) => Math.abs(pt.x - b.x) < b.width / 2 + 8 && Math.abs(pt.y - b.y) < b.height / 2 + 8
         );
         if (hitB) {
           st.selectLayer(l.id);
+          st.setSelectedObjectIds([]);
+          st.setSelectedPanelRef(null);
           st.setSelectedBubbleId(hitB.id);
           setEditingBubbleRef({ layerId: l.id, bubbleId: hitB.id });
           return;
@@ -2507,15 +2711,20 @@ export const CanvasViewport: React.FC = () => {
   // Determine active selected entities for overlays & quick-bar
   const activeLayer = doc.layers.find((l) => l.id === activeLayerId);
   const selectedVec =
-    activeLayer?.type === 'vector' && selectedObjectIds.length > 0
-      ? activeLayer.vectorObjects?.find((o) => o.id === selectedObjectIds[0])
+    selectedObjectIds.length > 0
+      ? activeLayer?.vectorObjects?.find((o) => o.id === selectedObjectIds[0])
       : undefined;
-  const activeBubbleLayer = doc.layers.find((l) => l.id === activeLayerId && l.type === 'comic-bubble');
+  const activeBubbleLayer = activeLayer?.comicBubbles?.length ? activeLayer : undefined;
   const activeBubble = selectedBubbleId
     ? activeBubbleLayer?.comicBubbles?.find((b) => b.id === selectedBubbleId)
     : undefined;
   const selectedTextLayer =
-    activeLayer?.type === 'text' && activeLayer.textData && editingTextLayerId !== activeLayer.id && (activeTool === 'vector-select' || activeTool === 'transform')
+    activeLayer?.textData &&
+    editingTextLayerId !== activeLayer.id &&
+    selectedObjectIds.length === 0 &&
+    !selectedBubbleId &&
+    !selectedPanelRef &&
+    (activeTool === 'vector-select' || activeTool === 'transform')
       ? activeLayer
       : undefined;
   const selectedPanelLayer = selectedPanelRef ? doc.layers.find((l) => l.id === selectedPanelRef.layerId) : undefined;
@@ -2721,7 +2930,7 @@ export const CanvasViewport: React.FC = () => {
         })()}
 
         {/* Subtle panel numbers when viewing comic panels */}
-        {activeLayer?.type === 'comic-panel' && activeLayer.comicPanels && activeLayer.comicPanels.map((pnl, idx) => {
+        {activeLayer?.comicPanels?.length ? activeLayer.comicPanels.map((pnl, idx) => {
           const b = getComicPanelBounds(pnl);
           const c = toScreenPt(b.x + 16, b.y + 18);
           return (
@@ -2737,7 +2946,7 @@ export const CanvasViewport: React.FC = () => {
               {idx + 1}
             </text>
           );
-        })}
+        }) : null}
 
         {/* Smart Alignment Guides */}
         {smartGuides.map((sg, i) => {
@@ -2767,114 +2976,192 @@ export const CanvasViewport: React.FC = () => {
 
         {/* Selected Vector Object Handles (ALL kinds incl. path, line, arrow) */}
         {!rasterBox && selectedVec && (activeTool === 'vector-select' || activeTool === 'node-edit' || activeTool === 'transform') && (() => {
-          const b = getObjectBounds(selectedVec);
+          const isNodeEditPath = activeTool === 'node-edit' && selectedVec.kind === 'path' && Boolean(selectedVec.nodes?.length);
+          if (!isNodeEditPath) {
+            const b = getObjectBounds(selectedVec);
+            return (
+              <g>
+                {renderCanvaBox(b, selectedVec.rotation || 0, {
+                  onResize: (handle, e) =>
+                    beginHandleResize(e, 'vec-resize', handle, b, { origVec: structuredClone(selectedVec) }),
+                  onRotate: (e) =>
+                    beginHandleRotate(e, 'vec-rotate', b, selectedVec.rotation || 0, { origVec: structuredClone(selectedVec) }),
+                })}
+              </g>
+            );
+          }
+
+          const nodes = selectedVec.nodes!;
+          const worldNodes = nodes.map((n) => {
+            const p = toWorldVecPt(selectedVec, { x: n.x, y: n.y });
+            const cp1 = n.cp1x !== undefined && n.cp1y !== undefined ? toWorldVecPt(selectedVec, { x: n.cp1x, y: n.cp1y }) : null;
+            const cp2 = n.cp2x !== undefined && n.cp2y !== undefined ? toWorldVecPt(selectedVec, { x: n.cp2x, y: n.cp2y }) : null;
+            return { ...n, x: p.x, y: p.y, cp1, cp2 };
+          });
+          const segCount = selectedVec.closed && nodes.length > 2 ? nodes.length : Math.max(0, nodes.length - 1);
+
           return (
             <g>
-              {renderCanvaBox(b, selectedVec.rotation || 0, {
-                onResize: (handle, e) =>
-                  beginHandleResize(e, 'vec-resize', handle, b, { origVec: structuredClone(selectedVec) }),
-                onRotate: (e) =>
-                  beginHandleRotate(e, 'vec-rotate', b, selectedVec.rotation || 0, { origVec: structuredClone(selectedVec) }),
+              {/* Clickable curve segments to splice a new node */}
+              {Array.from({ length: segCount }).map((_, si) => {
+                const a = worldNodes[si];
+                const b = worldNodes[(si + 1) % worldNodes.length];
+                const sa = toScreenPt(a.x, a.y);
+                const sb = toScreenPt(b.x, b.y);
+                const sc1 = toScreenPt(a.cp2?.x ?? a.x, a.cp2?.y ?? a.y);
+                const sc2 = toScreenPt(b.cp1?.x ?? b.x, b.cp1?.y ?? b.y);
+                const segD = `M ${sa.x} ${sa.y} C ${sc1.x} ${sc1.y}, ${sc2.x} ${sc2.y}, ${sb.x} ${sb.y}`;
+                return (
+                  <g key={`seg-${si}`}>
+                    <path d={segD} fill="none" stroke="#2f80ed" strokeWidth="1.5" opacity="0.65" style={{ pointerEvents: 'none' }} />
+                    <path
+                      d={segD}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth="14"
+                      className="interactive-handle"
+                      style={{ cursor: 'copy' }}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        const insertPt = toCanvasPt(e.clientX, e.clientY);
+                        const baseNodes = selectedVec.rotation ? bakeVecNodesToWorld(selectedVec) : selectedVec.nodes!.map((x) => ({ ...x }));
+                        const insertIdx = si + 1;
+                        baseNodes.splice(insertIdx, 0, { x: insertPt.x, y: insertPt.y, type: 'corner' });
+                        const bounds = computePathBounds(baseNodes);
+                        st.updateVectorObject(
+                          selectedVec.id,
+                          { nodes: baseNodes, rotation: 0, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+                          true
+                        );
+                        setSelectedNodeIndex(insertIdx);
+                      }}
+                    />
+                  </g>
+                );
               })}
-              {activeTool === 'node-edit' &&
-                selectedVec.nodes?.map((n, ni) => {
-                  const sn = toScreenPt(n.x, n.y);
-                  const cp1 = n.cp1x !== undefined && n.cp1y !== undefined ? toScreenPt(n.cp1x, n.cp1y) : null;
-                  const cp2 = n.cp2x !== undefined && n.cp2y !== undefined ? toScreenPt(n.cp2x, n.cp2y) : null;
-                  return (
-                    <g key={ni}>
-                      {cp1 && (
-                        <>
-                          <line x1={sn.x} y1={sn.y} x2={cp1.x} y2={cp1.y} stroke="#2f80ed" strokeWidth="1" opacity="0.7" />
-                          <circle
-                            cx={cp1.x}
-                            cy={cp1.y}
-                            r={10}
-                            fill="transparent"
-                            className="interactive-handle"
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              containerRef.current?.setPointerCapture(e.pointerId);
-                              gesture.current = {
-                                ...gesture.current,
-                                kind: 'node-cp1',
-                                nodeIndex: ni,
-                                origVec: structuredClone(selectedVec),
-                                layersBefore: structuredClone(useStudioStore.getState().doc.layers),
-                                historyLabel: '곡선 핸들 편집',
-                              };
-                            }}
-                          />
-                          <circle cx={cp1.x} cy={cp1.y} r={4} fill="#2f80ed" stroke="#fff" strokeWidth="1.2" style={{ pointerEvents: 'none' }} />
-                        </>
-                      )}
-                      {cp2 && (
-                        <>
-                          <line x1={sn.x} y1={sn.y} x2={cp2.x} y2={cp2.y} stroke="#2f80ed" strokeWidth="1" opacity="0.7" />
-                          <circle
-                            cx={cp2.x}
-                            cy={cp2.y}
-                            r={10}
-                            fill="transparent"
-                            className="interactive-handle"
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              containerRef.current?.setPointerCapture(e.pointerId);
-                              gesture.current = {
-                                ...gesture.current,
-                                kind: 'node-cp2',
-                                nodeIndex: ni,
-                                origVec: structuredClone(selectedVec),
-                                layersBefore: structuredClone(useStudioStore.getState().doc.layers),
-                                historyLabel: '곡선 핸들 편집',
-                              };
-                            }}
-                          />
-                          <circle cx={cp2.x} cy={cp2.y} r={4} fill="#2f80ed" stroke="#fff" strokeWidth="1.2" style={{ pointerEvents: 'none' }} />
-                        </>
-                      )}
-                      <circle
-                        cx={sn.x}
-                        cy={sn.y}
-                        r={11}
-                        fill="transparent"
-                        className="interactive-handle"
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          containerRef.current?.setPointerCapture(e.pointerId);
-                          gesture.current = {
-                            ...gesture.current,
-                            kind: 'node-drag',
-                            nodeIndex: ni,
-                            origVec: structuredClone(selectedVec),
-                            layersBefore: structuredClone(useStudioStore.getState().doc.layers),
-                            historyLabel: '노드 편집',
-                          };
-                        }}
-                        onDoubleClick={(e) => {
-                          e.stopPropagation();
-                          const nextNodes = (selectedVec.nodes ?? []).map((it, idx) => {
-                            if (idx !== ni) return it;
-                            if (it.type === 'smooth') {
-                              return { ...it, type: 'corner' as const, cp1x: undefined, cp1y: undefined, cp2x: undefined, cp2y: undefined };
-                            }
-                            return { ...it, type: 'smooth' as const, cp1x: it.x - 40, cp1y: it.y, cp2x: it.x + 40, cp2y: it.y };
-                          });
-                          st.updateVectorObject(selectedVec.id, { nodes: nextNodes }, true);
-                        }}
-                      />
-                      <circle
-                        cx={sn.x}
-                        cy={sn.y}
-                        r={5.5}
-                        fill={n.type === 'smooth' ? '#2f80ed' : '#fff'}
-                        stroke="#2f80ed"
-                        strokeWidth="1.8"
-                        style={{ pointerEvents: 'none' }}
-                      />
-                    </g>
-                  );
-                })}
+
+              {/* Anchor nodes & Bezier control handles */}
+              {worldNodes.map((wn, ni) => {
+                const sn = toScreenPt(wn.x, wn.y);
+                const cp1 = wn.cp1 ? toScreenPt(wn.cp1.x, wn.cp1.y) : null;
+                const cp2 = wn.cp2 ? toScreenPt(wn.cp2.x, wn.cp2.y) : null;
+                const isSel = selectedNodeIndex === ni;
+                return (
+                  <g key={ni}>
+                    {cp1 && (
+                      <>
+                        <line x1={sn.x} y1={sn.y} x2={cp1.x} y2={cp1.y} stroke="#2f80ed" strokeWidth="1" opacity="0.75" />
+                        <circle
+                          cx={cp1.x}
+                          cy={cp1.y}
+                          r={10}
+                          fill="transparent"
+                          className="interactive-handle"
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            containerRef.current?.setPointerCapture(e.pointerId);
+                            setIsDragging(true);
+                            setSelectedNodeIndex(ni);
+                            gesture.current = {
+                              ...gesture.current,
+                              kind: 'node-cp1',
+                              nodeIndex: ni,
+                              origVec: structuredClone(selectedVec),
+                              layersBefore: structuredClone(useStudioStore.getState().doc.layers),
+                              historyLabel: '곡선 핸들 편집',
+                            };
+                          }}
+                        />
+                        <circle cx={cp1.x} cy={cp1.y} r={4} fill="#2f80ed" stroke="#fff" strokeWidth="1.2" style={{ pointerEvents: 'none' }} />
+                      </>
+                    )}
+                    {cp2 && (
+                      <>
+                        <line x1={sn.x} y1={sn.y} x2={cp2.x} y2={cp2.y} stroke="#2f80ed" strokeWidth="1" opacity="0.75" />
+                        <circle
+                          cx={cp2.x}
+                          cy={cp2.y}
+                          r={10}
+                          fill="transparent"
+                          className="interactive-handle"
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            containerRef.current?.setPointerCapture(e.pointerId);
+                            setIsDragging(true);
+                            setSelectedNodeIndex(ni);
+                            gesture.current = {
+                              ...gesture.current,
+                              kind: 'node-cp2',
+                              nodeIndex: ni,
+                              origVec: structuredClone(selectedVec),
+                              layersBefore: structuredClone(useStudioStore.getState().doc.layers),
+                              historyLabel: '곡선 핸들 편집',
+                            };
+                          }}
+                        />
+                        <circle cx={cp2.x} cy={cp2.y} r={4} fill="#2f80ed" stroke="#fff" strokeWidth="1.2" style={{ pointerEvents: 'none' }} />
+                      </>
+                    )}
+                    {isSel && (
+                      <circle cx={sn.x} cy={sn.y} r={9.5} fill="none" stroke="#2f80ed" strokeWidth="1.5" opacity="0.7" style={{ pointerEvents: 'none' }} />
+                    )}
+                    <circle
+                      cx={sn.x}
+                      cy={sn.y}
+                      r={11}
+                      fill="transparent"
+                      className="interactive-handle"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        containerRef.current?.setPointerCapture(e.pointerId);
+                        setIsDragging(true);
+                        setSelectedNodeIndex(ni);
+                        gesture.current = {
+                          ...gesture.current,
+                          kind: 'node-drag',
+                          nodeIndex: ni,
+                          origVec: structuredClone(selectedVec),
+                          layersBefore: structuredClone(useStudioStore.getState().doc.layers),
+                          historyLabel: '노드 편집',
+                        };
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        const baseNodes = selectedVec.rotation ? bakeVecNodesToWorld(selectedVec) : selectedVec.nodes!.map((x) => ({ ...x }));
+                        const nextNodes = baseNodes.map((it, idx) => {
+                          if (idx !== ni) return it;
+                          if (it.type === 'smooth') {
+                            return { ...it, type: 'corner' as const, cp1x: undefined, cp1y: undefined, cp2x: undefined, cp2y: undefined };
+                          }
+                          const prev = baseNodes[(idx - 1 + baseNodes.length) % baseNodes.length];
+                          const next = baseNodes[(idx + 1) % baseNodes.length];
+                          const dx = (next.x - prev.x) * 0.25;
+                          const dy = (next.y - prev.y) * 0.25;
+                          const tx = Math.abs(dx) + Math.abs(dy) < 4 ? 36 : dx;
+                          const ty = Math.abs(dx) + Math.abs(dy) < 4 ? 0 : dy;
+                          return { ...it, type: 'smooth' as const, cp1x: it.x - tx, cp1y: it.y - ty, cp2x: it.x + tx, cp2y: it.y + ty };
+                        });
+                        const bounds = computePathBounds(nextNodes);
+                        st.updateVectorObject(
+                          selectedVec.id,
+                          { nodes: nextNodes, rotation: 0, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+                          true
+                        );
+                        setSelectedNodeIndex(ni);
+                      }}
+                    />
+                    <circle
+                      cx={sn.x}
+                      cy={sn.y}
+                      r={isSel ? 6.5 : 5.5}
+                      fill={wn.type === 'smooth' ? '#2f80ed' : '#fff'}
+                      stroke="#2f80ed"
+                      strokeWidth="1.8"
+                      style={{ pointerEvents: 'none' }}
+                    />
+                  </g>
+                );
+              })}
             </g>
           );
         })()}
@@ -3083,10 +3370,11 @@ export const CanvasViewport: React.FC = () => {
           const y = Math.min(a.y, b.y);
           const w = Math.abs(b.x - a.x);
           const h = Math.abs(b.y - a.y);
+          const previewFill = activeTool === 'shape' && st.shapeFillMode === 'stroke' ? 'none' : 'rgba(47,128,237,0.12)';
           return previewOverlay.marquee.ellipse ? (
-            <ellipse cx={x + w / 2} cy={y + h / 2} rx={w / 2} ry={h / 2} fill="rgba(47,128,237,0.12)" stroke="#2f80ed" strokeDasharray="5 3" strokeWidth="1.5" />
+            <ellipse cx={x + w / 2} cy={y + h / 2} rx={w / 2} ry={h / 2} fill={previewFill} stroke="#2f80ed" strokeDasharray="5 3" strokeWidth="1.5" />
           ) : (
-            <rect x={x} y={y} width={w} height={h} fill="rgba(47,128,237,0.12)" stroke="#2f80ed" strokeDasharray="5 3" strokeWidth="1.5" />
+            <rect x={x} y={y} width={w} height={h} fill={previewFill} stroke="#2f80ed" strokeDasharray="5 3" strokeWidth="1.5" />
           );
         })()}
 
@@ -3104,7 +3392,7 @@ export const CanvasViewport: React.FC = () => {
           />
         )}
 
-        {/* Active Cubic Bezier Pen preview */}
+        {/* Active Cubic Bezier Pen preview (draggable anchors & handles) */}
         {previewOverlay.penNodes && previewOverlay.penNodes.length > 0 && (() => {
           const nodes = previewOverlay.penNodes;
           const p0 = toScreenPt(nodes[0].x, nodes[0].y);
@@ -3119,7 +3407,7 @@ export const CanvasViewport: React.FC = () => {
           }
           return (
             <g>
-              <path d={d} fill="none" stroke="#2f80ed" strokeWidth="2" />
+              <path d={d} fill="none" stroke="#2f80ed" strokeWidth="2" style={{ pointerEvents: 'none' }} />
               {nodes.map((n, i) => {
                 const s = toScreenPt(n.x, n.y);
                 const c1 = n.cp1x !== undefined && n.cp1y !== undefined ? toScreenPt(n.cp1x, n.cp1y) : null;
@@ -3128,17 +3416,92 @@ export const CanvasViewport: React.FC = () => {
                   <g key={i}>
                     {c1 && (
                       <>
-                        <line x1={s.x} y1={s.y} x2={c1.x} y2={c1.y} stroke="#2f80ed" strokeWidth="1" opacity="0.65" />
-                        <circle cx={c1.x} cy={c1.y} r={3.5} fill="#2f80ed" stroke="#fff" strokeWidth="1" />
+                        <line x1={s.x} y1={s.y} x2={c1.x} y2={c1.y} stroke="#2f80ed" strokeWidth="1" opacity="0.7" style={{ pointerEvents: 'none' }} />
+                        <circle
+                          cx={c1.x}
+                          cy={c1.y}
+                          r={10}
+                          fill="transparent"
+                          className="interactive-handle"
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            containerRef.current?.setPointerCapture(e.pointerId);
+                            setIsDragging(true);
+                            gesture.current = { ...gesture.current, kind: 'pen-cp1-move', nodeIndex: i };
+                          }}
+                        />
+                        <circle cx={c1.x} cy={c1.y} r={3.5} fill="#2f80ed" stroke="#fff" strokeWidth="1" style={{ pointerEvents: 'none' }} />
                       </>
                     )}
                     {c2 && (
                       <>
-                        <line x1={s.x} y1={s.y} x2={c2.x} y2={c2.y} stroke="#2f80ed" strokeWidth="1" opacity="0.65" />
-                        <circle cx={c2.x} cy={c2.y} r={3.5} fill="#2f80ed" stroke="#fff" strokeWidth="1" />
+                        <line x1={s.x} y1={s.y} x2={c2.x} y2={c2.y} stroke="#2f80ed" strokeWidth="1" opacity="0.7" style={{ pointerEvents: 'none' }} />
+                        <circle
+                          cx={c2.x}
+                          cy={c2.y}
+                          r={10}
+                          fill="transparent"
+                          className="interactive-handle"
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            containerRef.current?.setPointerCapture(e.pointerId);
+                            setIsDragging(true);
+                            gesture.current = { ...gesture.current, kind: 'pen-cp2-move', nodeIndex: i };
+                          }}
+                        />
+                        <circle cx={c2.x} cy={c2.y} r={3.5} fill="#2f80ed" stroke="#fff" strokeWidth="1" style={{ pointerEvents: 'none' }} />
                       </>
                     )}
-                    <circle cx={s.x} cy={s.y} r={i === 0 ? 7 : 5} fill={n.type === 'smooth' ? '#2f80ed' : '#fff'} stroke="#2f80ed" strokeWidth="2" />
+                    <circle
+                      cx={s.x}
+                      cy={s.y}
+                      r={11}
+                      fill="transparent"
+                      className="interactive-handle"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        if (i === 0 && nodes.length >= 3) {
+                          commitPenPath(true);
+                          return;
+                        }
+                        containerRef.current?.setPointerCapture(e.pointerId);
+                        setIsDragging(true);
+                        gesture.current = {
+                          ...gesture.current,
+                          kind: 'pen-node-move',
+                          nodeIndex: i,
+                          startCanvas: toCanvasPt(e.clientX, e.clientY),
+                        };
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        const list = penNodesRef.current;
+                        const next = list.map((it, idx) => {
+                          if (idx !== i) return it;
+                          if (it.type === 'smooth') {
+                            return { ...it, type: 'corner' as const, cp1x: undefined, cp1y: undefined, cp2x: undefined, cp2y: undefined };
+                          }
+                          const prev = list[Math.max(0, idx - 1)];
+                          const nxt = list[Math.min(list.length - 1, idx + 1)];
+                          const dx = (nxt.x - prev.x) * 0.25;
+                          const dy = (nxt.y - prev.y) * 0.25;
+                          const tx = Math.abs(dx) + Math.abs(dy) < 4 ? 36 : dx;
+                          const ty = Math.abs(dx) + Math.abs(dy) < 4 ? 0 : dy;
+                          return { ...it, type: 'smooth' as const, cp1x: it.x - tx, cp1y: it.y - ty, cp2x: it.x + tx, cp2y: it.y + ty };
+                        });
+                        penNodesRef.current = next;
+                        setPreviewOverlay((p) => ({ ...p, penNodes: next }));
+                      }}
+                    />
+                    <circle
+                      cx={s.x}
+                      cy={s.y}
+                      r={i === 0 ? 7 : 5}
+                      fill={n.type === 'smooth' ? '#2f80ed' : '#fff'}
+                      stroke="#2f80ed"
+                      strokeWidth="2"
+                      style={{ pointerEvents: 'none' }}
+                    />
                   </g>
                 );
               })}
@@ -3213,19 +3576,98 @@ export const CanvasViewport: React.FC = () => {
 
           {!rasterBox && selectedVec && (
             <>
+              <button
+                id="btn-quick-fill-none"
+                className={`chip ${selectedVec.fill.type === 'none' ? 'active' : ''}`}
+                style={{ height: 22, padding: '0 6px', fontSize: 10.5 }}
+                onClick={() => {
+                  if (selectedVec.fill.type === 'none') {
+                    st.updateVectorObject(
+                      selectedVec.id,
+                      {
+                        fill: {
+                          ...selectedVec.fill,
+                          type: 'solid',
+                          color: selectedVec.fill.color?.startsWith('#') ? selectedVec.fill.color : primaryColor,
+                        },
+                      },
+                      true
+                    );
+                  } else {
+                    const sw = selectedVec.strokeWidth > 0 ? selectedVec.strokeWidth : Math.max(3, st.shapeStrokeWidth);
+                    const dk = dashKindFromArray(selectedVec.strokeDash);
+                    st.updateVectorObject(
+                      selectedVec.id,
+                      {
+                        fill: { ...selectedVec.fill, type: 'none' },
+                        strokeWidth: sw,
+                        strokeDash: dashArrayFromKind(dk, sw),
+                      },
+                      true
+                    );
+                  }
+                }}
+              >
+                {lang === 'ko' ? '테두리만' : 'Outline'}
+              </button>
               <input
                 type="color"
                 value={selectedVec.fill.color?.startsWith('#') ? selectedVec.fill.color : '#2f80ed'}
                 onChange={(e) => st.updateVectorObject(selectedVec.id, { fill: { ...selectedVec.fill, type: 'solid', color: e.target.value } })}
-                title="Fill"
+                title={lang === 'ko' ? '채우기 색' : 'Fill'}
                 style={{ width: 20, height: 20, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
               />
-              <button className="icon-btn sm" onClick={() => st.updateVectorObject(selectedVec.id, { strokeWidth: Math.max(0, selectedVec.strokeWidth - 1) })}>
+              <input
+                type="color"
+                value={selectedVec.stroke?.startsWith('#') ? selectedVec.stroke : primaryColor}
+                onChange={(e) => st.updateVectorObject(selectedVec.id, { stroke: e.target.value })}
+                title={lang === 'ko' ? '선 색' : 'Stroke'}
+                style={{ width: 20, height: 20, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
+              />
+              <button
+                className="icon-btn sm"
+                onClick={() => {
+                  const sw = Math.max(0, Math.round(selectedVec.strokeWidth) - 1);
+                  const dk = dashKindFromArray(selectedVec.strokeDash);
+                  st.updateVectorObject(selectedVec.id, { strokeWidth: sw, strokeDash: dashArrayFromKind(dk, sw) });
+                }}
+              >
                 <Minus size={12} />
               </button>
-              <span className="mono" style={{ fontSize: 10.5, minWidth: 22, textAlign: 'center' }}>{Math.round(selectedVec.strokeWidth)}</span>
-              <button className="icon-btn sm" onClick={() => st.updateVectorObject(selectedVec.id, { strokeWidth: Math.min(40, selectedVec.strokeWidth + 1) })}>
+              <NumberField
+                value={Math.round(selectedVec.strokeWidth)}
+                min={0}
+                max={60}
+                compact
+                width={40}
+                onChange={(v) => {
+                  const dk = dashKindFromArray(selectedVec.strokeDash);
+                  st.updateVectorObject(selectedVec.id, { strokeWidth: v, strokeDash: dashArrayFromKind(dk, v) }, true);
+                }}
+              />
+              <button
+                className="icon-btn sm"
+                onClick={() => {
+                  const sw = Math.min(60, Math.round(selectedVec.strokeWidth) + 1);
+                  const dk = dashKindFromArray(selectedVec.strokeDash);
+                  st.updateVectorObject(selectedVec.id, { strokeWidth: sw, strokeDash: dashArrayFromKind(dk, sw) });
+                }}
+              >
                 <Plus size={12} />
+              </button>
+              <button
+                id="btn-quick-node-edit"
+                className={`icon-btn sm ${activeTool === 'node-edit' && selectedVec.kind === 'path' ? 'active' : ''}`}
+                title={selectedVec.kind === 'path' ? (lang === 'ko' ? '노드 편집' : 'Node Edit') : (lang === 'ko' ? '패스 변환' : 'Convert to Path')}
+                onClick={() => {
+                  if (selectedVec.kind === 'path') {
+                    st.setActiveTool(activeTool === 'node-edit' ? 'vector-select' : 'node-edit');
+                  } else {
+                    st.convertSelectedToPath();
+                  }
+                }}
+              >
+                <Spline size={13} />
               </button>
               <div className="divider-v" />
               <button className="icon-btn sm" title="Duplicate" onClick={() => st.duplicateVectorObject(selectedVec.id)}>
@@ -3242,15 +3684,37 @@ export const CanvasViewport: React.FC = () => {
               <button className="icon-btn sm" onClick={() => updateLayer(selectedTextLayer.id, { textData: { ...selectedTextLayer.textData!, fontSize: Math.max(8, selectedTextLayer.textData!.fontSize - 4) } })}>
                 <Minus size={12} />
               </button>
-              <span className="mono" style={{ fontSize: 10.5, minWidth: 28, textAlign: 'center' }}>{selectedTextLayer.textData.fontSize}</span>
-              <button className="icon-btn sm" onClick={() => updateLayer(selectedTextLayer.id, { textData: { ...selectedTextLayer.textData!, fontSize: selectedTextLayer.textData!.fontSize + 4 } })}>
+              <NumberField
+                value={selectedTextLayer.textData.fontSize}
+                min={8}
+                max={300}
+                compact
+                width={44}
+                onChange={(v) => updateLayer(selectedTextLayer.id, { textData: { ...selectedTextLayer.textData!, fontSize: v } })}
+              />
+              <button className="icon-btn sm" onClick={() => updateLayer(selectedTextLayer.id, { textData: { ...selectedTextLayer.textData!, fontSize: Math.min(300, selectedTextLayer.textData!.fontSize + 4) } })}>
                 <Plus size={12} />
               </button>
               <button
                 className={`chip ${selectedTextLayer.textData.fontWeight >= 700 ? 'active' : ''}`}
+                style={{ padding: '0 6px', height: 22 }}
                 onClick={() => updateLayer(selectedTextLayer.id, { textData: { ...selectedTextLayer.textData!, fontWeight: selectedTextLayer.textData!.fontWeight >= 700 ? 400 : 800 } })}
               >
                 B
+              </button>
+              <button
+                className={`chip ${selectedTextLayer.textData.italic ? 'active' : ''}`}
+                style={{ padding: '0 6px', height: 22, fontStyle: 'italic' }}
+                onClick={() => updateLayer(selectedTextLayer.id, { textData: { ...selectedTextLayer.textData!, italic: !selectedTextLayer.textData!.italic } })}
+              >
+                I
+              </button>
+              <button
+                className={`chip ${selectedTextLayer.textData.underline ? 'active' : ''}`}
+                style={{ padding: '0 6px', height: 22, textDecoration: 'underline' }}
+                onClick={() => updateLayer(selectedTextLayer.id, { textData: { ...selectedTextLayer.textData!, underline: !selectedTextLayer.textData!.underline } })}
+              >
+                U
               </button>
               <input
                 type="color"
@@ -3261,7 +3725,23 @@ export const CanvasViewport: React.FC = () => {
               <button className="btn sm" onClick={() => setEditingTextLayer(selectedTextLayer.id)}>
                 {lang === 'ko' ? '편집' : 'Edit'}
               </button>
-              <button className="icon-btn sm" onClick={() => st.deleteLayer(selectedTextLayer.id)}>
+              <button
+                className="icon-btn sm"
+                onClick={() => {
+                  const hasOtherPayload = Boolean(
+                    selectedTextLayer.vectorObjects?.length ||
+                    selectedTextLayer.comicBubbles?.length ||
+                    selectedTextLayer.comicPanels?.length ||
+                    selectedTextLayer.speedlineData ||
+                    engine.buffers.get(engine.buffers.getBufferKey(selectedTextLayer.id, selectedTextLayer.isAnimated, doc.animation.currentFrame, false))
+                  );
+                  if (hasOtherPayload || doc.layers.length <= 1) {
+                    updateLayer(selectedTextLayer.id, { textData: undefined }, '텍스트 삭제');
+                  } else {
+                    st.deleteLayer(selectedTextLayer.id);
+                  }
+                }}
+              >
                 <Trash2 size={13} />
               </button>
             </>
@@ -3318,7 +3798,14 @@ export const CanvasViewport: React.FC = () => {
               <button className="icon-btn sm" onClick={() => st.updateComicPanel(selectedPanelLayer.id, selectedPanel.id, { borderWidth: Math.max(0, selectedPanel.borderWidth - 1) })}>
                 <Minus size={12} />
               </button>
-              <span className="mono" style={{ fontSize: 10.5, minWidth: 20, textAlign: 'center' }}>{Math.round(selectedPanel.borderWidth)}</span>
+              <NumberField
+                value={Math.round(selectedPanel.borderWidth)}
+                min={0}
+                max={24}
+                compact
+                width={38}
+                onChange={(v) => st.updateComicPanel(selectedPanelLayer.id, selectedPanel.id, { borderWidth: v })}
+              />
               <button className="icon-btn sm" onClick={() => st.updateComicPanel(selectedPanelLayer.id, selectedPanel.id, { borderWidth: Math.min(24, selectedPanel.borderWidth + 1) })}>
                 <Plus size={12} />
               </button>
@@ -3376,16 +3863,29 @@ export const CanvasViewport: React.FC = () => {
       )}
 
       {/* Touch-friendly Pen Path Commit Bar */}
-      {previewOverlay.penNodes && previewOverlay.penNodes.length >= 2 && (
+      {previewOverlay.penNodes && previewOverlay.penNodes.length >= 1 && (
         <div className="canvas-selbar pen-commit-bar" id="pen-commit-bar" style={{ left: '50%', bottom: 16 }}>
-          <button className="btn sm primary" onClick={() => commitPenPath(false)}>
-            <Check size={12} />{lang === 'ko' ? '완료' : 'Done'}
-          </button>
+          {previewOverlay.penNodes.length >= 2 && (
+            <button className="btn sm primary" onClick={() => commitPenPath(false)}>
+              <Check size={12} />{lang === 'ko' ? '완료' : 'Done'}
+            </button>
+          )}
           {previewOverlay.penNodes.length >= 3 && (
             <button className="btn sm" onClick={() => commitPenPath(true)}>
               <Square size={11} />{lang === 'ko' ? '닫기' : 'Close'}
             </button>
           )}
+          <button
+            id="btn-pen-undo-point"
+            className="btn sm"
+            onClick={() => {
+              const next = penNodesRef.current.slice(0, -1);
+              penNodesRef.current = next;
+              setPreviewOverlay((p) => ({ ...p, penNodes: next.length ? next : undefined }));
+            }}
+          >
+            {lang === 'ko' ? '이전 점' : 'Undo pt'}
+          </button>
           <button
             className="btn sm"
             onClick={() => {

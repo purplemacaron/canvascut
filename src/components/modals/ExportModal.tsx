@@ -12,6 +12,7 @@ import {
 } from '../../storage/exporters';
 import { t } from '../../i18n/translations';
 import { engine, useStudioStore } from '../../store/useStudioStore';
+import { NumberField } from '../NumberField';
 
 export const ExportModal: React.FC = () => {
   const activeModal = useStudioStore((s) => s.activeModal);
@@ -21,6 +22,7 @@ export const ExportModal: React.FC = () => {
 
   const [tab, setTab] = useState<'image' | 'vector' | 'anim' | 'timelapse'>('image');
   const [scale, setScale] = useState(1);
+  const [quality, setQuality] = useState(92);
   const [transparentBg, setTransparentBg] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -69,29 +71,70 @@ export const ExportModal: React.FC = () => {
           {tab === 'image' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="prop-grid-2">
-                <label className="prop-field">
-                  <span>해상도 배율 ({Math.round(doc.width * scale)} × {Math.round(doc.height * scale)})</span>
-                  <select className="select" value={scale} onChange={(e) => setScale(Number(e.target.value))}>
-                    <option value={0.5}>0.5x</option>
-                    <option value={1}>1x</option>
-                    <option value={2}>2x</option>
-                  </select>
-                </label>
-                <div className="prop-field" style={{ justifyContent: 'flex-end' }}>
-                  <label className="toggle-row" style={{ height: 24 }}>
-                    <span>투명 배경 유지</span>
-                    <input type="checkbox" checked={transparentBg} onChange={(e) => setTransparentBg(e.target.checked)} />
-                  </label>
+                <div className="prop-field">
+                  <span id="export-dimensions-readout">
+                    해상도 배율 ({Math.round(doc.width * scale)} × {Math.round(doc.height * scale)})
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <NumberField
+                      id="input-export-scale"
+                      value={scale}
+                      min={0.25}
+                      max={4}
+                      step={0.25}
+                      precision={2}
+                      suffix="x"
+                      width={64}
+                      onChange={setScale}
+                    />
+                    {[0.5, 1, 2].map((preset) => (
+                      <button
+                        key={preset}
+                        className={`chip ${scale === preset ? 'active' : ''}`}
+                        onClick={() => setScale(preset)}
+                      >
+                        {preset}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="prop-field">
+                  <span>JPG / WebP 품질</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="range"
+                      className="slider"
+                      style={{ flex: 1 }}
+                      min={10}
+                      max={100}
+                      value={quality}
+                      onChange={(e) => setQuality(Number(e.target.value))}
+                    />
+                    <NumberField
+                      id="input-export-quality"
+                      value={quality}
+                      min={10}
+                      max={100}
+                      suffix="%"
+                      compact
+                      width={52}
+                      onChange={setQuality}
+                    />
+                  </div>
                 </div>
               </div>
+              <label className="toggle-row" style={{ height: 24 }}>
+                <span>투명 배경 유지 (PNG / WebP)</span>
+                <input type="checkbox" checked={transparentBg} onChange={(e) => setTransparentBg(e.target.checked)} />
+              </label>
               <div className="prop-grid-3">
-                <button className="btn primary" disabled={busy} onClick={() => runTask(() => exportImage(doc, engine.compositor, 'png', scale, 0.95, transparentBg), 'PNG 저장 완료')}>
+                <button className="btn primary" disabled={busy} onClick={() => runTask(() => exportImage(doc, engine.compositor, 'png', scale, quality / 100, transparentBg), 'PNG 저장 완료')}>
                   <Download size={13} />PNG
                 </button>
-                <button className="btn" disabled={busy} onClick={() => runTask(() => exportImage(doc, engine.compositor, 'jpeg', scale, 0.92, false), 'JPG 저장 완료')}>
+                <button className="btn" disabled={busy} onClick={() => runTask(() => exportImage(doc, engine.compositor, 'jpeg', scale, quality / 100, false), 'JPG 저장 완료')}>
                   <Download size={13} />JPG
                 </button>
-                <button className="btn" disabled={busy} onClick={() => runTask(() => exportImage(doc, engine.compositor, 'webp', scale, 0.92, transparentBg), 'WebP 저장 완료')}>
+                <button className="btn" disabled={busy} onClick={() => runTask(() => exportImage(doc, engine.compositor, 'webp', scale, quality / 100, transparentBg), 'WebP 저장 완료')}>
                   <Download size={13} />WebP
                 </button>
               </div>

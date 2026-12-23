@@ -81,7 +81,12 @@ export type StudioPreset = 'illustration' | 'design' | 'comic' | 'animation';
 export type ThemeMode = 'dark' | 'light';
 export type Lang = 'ko' | 'en';
 export type RightPanelTab = 'color' | 'brush' | 'layers' | 'properties' | 'navigator';
-export type ActiveModal = null | 'filter' | 'export' | 'gallery' | 'shortcuts' | 'resize';
+export type ActiveModal = null | 'filter' | 'export' | 'gallery' | 'shortcuts' | 'resize' | 'download';
+
+export type ViewMode = 'home' | 'studio';
+export type ShapeFillMode = 'fill' | 'stroke' | 'both';
+export type StrokeDashKind = 'solid' | 'dashed' | 'dotted';
+export type StrokeCapKind = 'round' | 'butt' | 'square';
 
 export interface SmartGuide {
   axis: 'x' | 'y';

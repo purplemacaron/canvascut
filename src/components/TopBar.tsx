@@ -4,6 +4,7 @@ import {
   Film,
   Maximize2,
   Menu,
+  MonitorDown,
   Moon,
   PenTool,
   Redo2,
@@ -15,6 +16,8 @@ import { formatShortcut } from '../data/shortcuts';
 import { t } from '../i18n/translations';
 import { engine, useStudioStore } from '../store/useStudioStore';
 import type { CanvasSmoothingMode, StudioPreset } from '../types/tools';
+import { REPO_URL } from '../utils/pwaInstall';
+import { GitHubIcon } from './GitHubIcon';
 
 type MenuKey = 'file' | 'edit' | 'layer' | 'filter' | 'view';
 
@@ -105,10 +108,15 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
           >
             <Menu size={18} />
           </button>
-          <div className="brand-mark" style={{ paddingRight: 2 }}>
+          <button
+            id="btn-go-home"
+            className="brand-mark brand-home-btn"
+            onClick={() => void st.goHome()}
+            title={lang === 'ko' ? '시작 화면 · 내 캔버스' : 'Start Screen · Canvases'}
+          >
             <img src="./logo.png" alt="CanvasCut" className="brand-icon" />
             <span>CanvasCut</span>
-          </div>
+          </button>
         </div>
 
         <div className="topbar-group" style={{ gap: 2 }}>
@@ -165,8 +173,8 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
     file: {
       title: lang === 'ko' ? '파일' : 'File',
       items: [
+        { label: lang === 'ko' ? '시작 화면 (내 캔버스)...' : 'Start Screen (Canvases)...', shortcut: formatShortcut(shortcuts['file:open']), onClick: () => void st.goHome() },
         { label: lang === 'ko' ? '새 문서...' : 'New...', onClick: () => setActiveModal('gallery') },
-        { label: lang === 'ko' ? '최근 문서 / 열기...' : 'Open / Recent...', shortcut: formatShortcut(shortcuts['file:open']), onClick: () => setActiveModal('gallery') },
         { label: lang === 'ko' ? '이미지 가져오기...' : 'Import Image...', onClick: () => imageInputRef.current?.click() },
         { label: lang === 'ko' ? '예제 파일 열기' : 'Open Sample', onClick: () => st.loadShowcase() },
         { sep: true, label: '' },
@@ -174,6 +182,9 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
         { sep: true, label: '' },
         { label: lang === 'ko' ? '저장' : 'Save', shortcut: formatShortcut(shortcuts['file:save']), onClick: () => void st.persistNow(true) },
         { label: lang === 'ko' ? '내보내기...' : 'Export...', shortcut: formatShortcut(shortcuts['file:export']), onClick: () => setActiveModal('export') },
+        { sep: true, label: '' },
+        { label: lang === 'ko' ? '다운로드 / 앱 설치...' : 'Download / Install App...', onClick: () => setActiveModal('download') },
+        { label: lang === 'ko' ? 'GitHub 저장소' : 'GitHub Repository', onClick: () => window.open(REPO_URL, '_blank', 'noopener,noreferrer') },
       ],
     },
     edit: {
@@ -200,13 +211,10 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
     layer: {
       title: lang === 'ko' ? '레이어' : 'Layer',
       items: [
-        { label: t(lang, 'addRaster'), onClick: () => st.addLayer('raster') },
-        { label: t(lang, 'addVector'), onClick: () => st.addLayer('vector') },
-        { label: t(lang, 'addText'), onClick: () => st.addLayer('text') },
-        { label: t(lang, 'addComicPanel'), onClick: () => st.addLayer('comic-panel') },
-        { label: t(lang, 'addComicBubble'), onClick: () => st.addLayer('comic-bubble') },
-        { label: t(lang, 'addSpeedline'), onClick: () => st.addLayer('speedline') },
+        { label: lang === 'ko' ? '새 레이어' : 'New Layer', onClick: () => st.addLayer('raster') },
         { label: t(lang, 'addFolder'), onClick: () => st.addLayer('folder') },
+        { label: lang === 'ko' ? '보정 레이어...' : 'Adjustment Layer...', onClick: () => setActiveModal('filter') },
+        { label: lang === 'ko' ? '집중선' : 'Speedlines', onClick: () => st.addLayer('speedline') },
         { sep: true, label: '' },
         { label: t(lang, 'duplicate'), disabled: !activeLayer, onClick: () => activeLayer && st.duplicateLayer(activeLayer.id) },
         { label: t(lang, 'mergeDown'), disabled: !activeLayer, onClick: () => activeLayer && st.mergeLayerDown(activeLayer.id) },
@@ -266,10 +274,15 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
 
       {/* Left: Brand, Menus, Title, Resize */}
       <div className="topbar-group">
-        <div className="brand-mark">
+        <button
+          id="btn-go-home"
+          className="brand-mark brand-home-btn"
+          onClick={() => void st.goHome()}
+          title={lang === 'ko' ? '시작 화면 · 내 캔버스' : 'Start Screen · Canvases'}
+        >
           <img src="./logo.png" alt="CanvasCut" className="brand-icon" />
           <span>CanvasCut</span>
-        </div>
+        </button>
 
         <nav className="menu-bar" ref={menuBarRef} aria-label="Main Menu">
           {(Object.keys(menus) as MenuKey[]).map((key) => {
@@ -389,6 +402,26 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
         <button id="btn-toggle-theme" className="icon-btn sm" onClick={toggleTheme} title="Dark / Light Theme">
           {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
         </button>
+        <button
+          id="btn-topbar-download"
+          className="icon-btn sm"
+          onClick={() => setActiveModal('download')}
+          title={lang === 'ko' ? '다운로드 · 앱 설치' : 'Download · Install App'}
+          aria-label="Download"
+        >
+          <MonitorDown size={14} />
+        </button>
+        <a
+          id="btn-topbar-github"
+          className="icon-btn sm"
+          href={REPO_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={lang === 'ko' ? 'GitHub 저장소' : 'GitHub Repository'}
+          aria-label="GitHub Repository"
+        >
+          <GitHubIcon size={14} />
+        </a>
 
         <button id="btn-export" className="btn sm primary" onClick={() => setActiveModal('export')}>
           <Download size={12} />

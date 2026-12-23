@@ -7,52 +7,38 @@ import {
   EyeOff,
   Film,
   Folder,
-  Image as ImageIcon,
   Layers as LayersIcon,
   Lock,
   Merge,
-  MessageSquare,
   Pencil,
   Plus,
-  Scissors,
   SlidersHorizontal,
   Trash2,
-  Type,
   Unlock,
   Zap,
 } from 'lucide-react';
 import { blendLabel, t } from '../../i18n/translations';
 import { engine, getBlendModeList, useStudioStore } from '../../store/useStudioStore';
-import type { BlendMode, Layer, LayerType } from '../../types/document';
+import { isDrawableLayer, type BlendMode, type Layer } from '../../types/document';
+import { NumberField } from '../NumberField';
 
 const LayerThumb: React.FC<{ layer: Layer; frame: number; version: number }> = ({ layer, frame, version }) => {
   const ref = useRef<HTMLCanvasElement>(null);
+  const doc = useStudioStore((s) => s.doc);
   useEffect(() => {
     const el = ref.current;
-    if (!el || layer.type !== 'raster') return;
-    const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, frame, false);
-    const thumb = engine.buffers.generateThumb(key, 32, 26);
+    if (!el || !isDrawableLayer(layer)) return;
+    const thumb = engine.compositor.renderLayerThumb(layer, doc, frame, 32, 26);
     const ctx = el.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, el.width, el.height);
     if (thumb) ctx.drawImage(thumb, 0, 0, el.width, el.height);
-  }, [layer.id, layer.type, layer.isAnimated, frame, version]);
+  }, [layer, doc, frame, version]);
 
-  if (layer.type === 'raster') {
-    return <canvas ref={ref} width={32} height={26} />;
-  }
   const iconStyle = { color: 'var(--text-secondary)' };
-  const iconMap: Record<LayerType, React.ReactNode> = {
-    raster: <ImageIcon size={13} style={iconStyle} />,
-    vector: <LayersIcon size={13} style={iconStyle} />,
-    text: <Type size={13} style={iconStyle} />,
-    'comic-panel': <Scissors size={13} style={iconStyle} />,
-    'comic-bubble': <MessageSquare size={13} style={iconStyle} />,
-    speedline: <Zap size={13} style={iconStyle} />,
-    adjustment: <SlidersHorizontal size={13} style={iconStyle} />,
-    folder: <Folder size={13} style={iconStyle} />,
-  };
-  return iconMap[layer.type];
+  if (layer.type === 'folder') return <Folder size={13} style={iconStyle} />;
+  if (layer.type === 'adjustment') return <SlidersHorizontal size={13} style={iconStyle} />;
+  return <canvas ref={ref} width={32} height={26} />;
 };
 
 export const LayersPanel: React.FC = () => {
@@ -106,9 +92,16 @@ export const LayersPanel: React.FC = () => {
                 <option key={m} value={m}>{blendLabel(lang, m)}</option>
               ))}
             </select>
-            <span className="mono" style={{ width: 34, textAlign: 'right', fontSize: 10.5 }}>
-              {Math.round(activeLayer.opacity * 100)}%
-            </span>
+            <NumberField
+              id="input-layer-opacity"
+              value={Math.round(activeLayer.opacity * 100)}
+              min={0}
+              max={100}
+              suffix="%"
+              compact
+              width={50}
+              onChange={(v) => updateLayer(activeLayer.id, { opacity: v / 100 })}
+            />
           </div>
           <input
             type="range"
@@ -196,10 +189,27 @@ export const LayersPanel: React.FC = () => {
       )}
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, flexWrap: 'wrap' }}>
-        <button className="btn sm primary" id="btn-add-layer-menu" onClick={() => setShowAddMenu((v) => !v)}>
-          <Plus size={12} />
-          {lang === 'ko' ? '새 레이어' : 'New Layer'}
-        </button>
+        <div className="split-add-layer">
+          <button
+            className="btn sm primary"
+            id="btn-add-layer"
+            onClick={() => {
+              addLayer('raster');
+              setShowAddMenu(false);
+            }}
+          >
+            <Plus size={12} />
+            {lang === 'ko' ? '새 레이어' : 'New Layer'}
+          </button>
+          <button
+            className={`icon-btn sm ${showAddMenu ? 'active' : ''}`}
+            id="btn-add-special-menu"
+            title={lang === 'ko' ? '특수 레이어 추가' : 'Special layers'}
+            onClick={() => setShowAddMenu((v) => !v)}
+          >
+            <ChevronDown size={13} />
+          </button>
+        </div>
         <div style={{ display: 'flex', gap: 1 }}>
           <button
             id="btn-layer-up"
@@ -266,15 +276,10 @@ export const LayersPanel: React.FC = () => {
       </div>
 
       {showAddMenu && (
-        <div className="add-layer-menu">
-          <button className="btn sm" onClick={() => { addLayer('raster'); setShowAddMenu(false); }}><ImageIcon size={12} />{t(lang, 'addRaster')}</button>
-          <button className="btn sm" onClick={() => { addLayer('vector'); setShowAddMenu(false); }}><LayersIcon size={12} />{t(lang, 'addVector')}</button>
-          <button className="btn sm" onClick={() => { addLayer('text'); setShowAddMenu(false); }}><Type size={12} />{t(lang, 'addText')}</button>
-          <button className="btn sm" onClick={() => { addLayer('comic-panel'); setShowAddMenu(false); }}><Scissors size={12} />{t(lang, 'addComicPanel')}</button>
-          <button className="btn sm" onClick={() => { addLayer('comic-bubble'); setShowAddMenu(false); }}><MessageSquare size={12} />{t(lang, 'addComicBubble')}</button>
-          <button className="btn sm" onClick={() => { addLayer('speedline'); setShowAddMenu(false); }}><Zap size={12} />{t(lang, 'addSpeedline')}</button>
-          <button className="btn sm" onClick={() => { setActiveModal('filter'); setShowAddMenu(false); }}><SlidersHorizontal size={12} />{t(lang, 'addAdjustment')}</button>
+        <div className="add-layer-menu" id="special-layer-menu">
           <button className="btn sm" onClick={() => { addLayer('folder'); setShowAddMenu(false); }}><Folder size={12} />{t(lang, 'addFolder')}</button>
+          <button className="btn sm" onClick={() => { setActiveModal('filter'); setShowAddMenu(false); }}><SlidersHorizontal size={12} />{t(lang, 'addAdjustment')}</button>
+          <button className="btn sm" onClick={() => { addLayer('speedline'); setShowAddMenu(false); }}><Zap size={12} />{lang === 'ko' ? '집중선' : 'Speedlines'}</button>
         </div>
       )}
 

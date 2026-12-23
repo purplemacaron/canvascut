@@ -220,6 +220,17 @@ export interface TextLayerData {
   outlineColor: string;
   vertical: boolean;
   rotation: number;
+  underline?: boolean;
+  strikethrough?: boolean;
+  bgColor?: string;
+  bgPadding?: number;
+  bgRadius?: number;
+  shadowEnabled?: boolean;
+  shadowColor?: string;
+  shadowBlur?: number;
+  shadowOffsetX?: number;
+  shadowOffsetY?: number;
+  opacity?: number;
 }
 
 export interface ComicPanel {
@@ -325,6 +336,10 @@ export interface Layer {
   adjustmentData?: AdjustmentData;
 }
 
+export function isDrawableLayer(layer?: Layer | null): layer is Layer {
+  return Boolean(layer && layer.type !== 'folder' && layer.type !== 'adjustment');
+}
+
 export type SymmetryMode = 'none' | 'vertical' | 'horizontal' | 'quadrant' | 'radial' | 'kaleidoscope';
 
 export interface SymmetryRuler {
@@ -413,6 +428,8 @@ export interface ProjectSummary {
   layerCount: number;
   updatedAt: number;
   thumbnail?: string;
+  pinned?: boolean;
+  backgroundColor?: string;
 }
 
 export function createDefaultRulers(width: number, height: number): RulerConfig {

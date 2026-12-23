@@ -12,7 +12,8 @@ import {
 } from '../../engine/FilterEngine';
 import { t } from '../../i18n/translations';
 import { engine, useStudioStore } from '../../store/useStudioStore';
-import type { AdjustmentData, AdjustmentKind, CurvePoints, Point } from '../../types/document';
+import { isDrawableLayer, type AdjustmentData, type AdjustmentKind, type CurvePoints } from '../../types/document';
+import { NumberField } from '../NumberField';
 
 type FilterId = AdjustmentKind | 'blur' | 'sharpen' | 'chromatic' | 'line-extract';
 
@@ -231,7 +232,7 @@ export const FilterModal: React.FC = () => {
 
   const applyToActiveLayer = () => {
     const st = useStudioStore.getState();
-    const layer = st.doc.layers.find((l) => l.id === activeLayerId && l.type === 'raster');
+    const layer = st.doc.layers.find((l) => l.id === activeLayerId && isDrawableLayer(l));
     if (!layer) {
       const adj = buildAdj();
       if (adj) st.addAdjustmentLayer(adj, `보정: ${filterId}`);
@@ -351,15 +352,15 @@ export const FilterModal: React.FC = () => {
                 {filterId === 'hsl' && (
                   <>
                     <div className="slider-row">
-                      <div className="slider-row-head"><span>색조</span><strong>{hsl.hue}°</strong></div>
+                      <div className="slider-row-head"><span>색조</span><NumberField value={hsl.hue} min={-180} max={180} suffix="°" compact width={52} onChange={(v) => setHsl({ ...hsl, hue: v })} /></div>
                       <input type="range" className="slider" min={-180} max={180} value={hsl.hue} onChange={(e) => setHsl({ ...hsl, hue: Number(e.target.value) })} />
                     </div>
                     <div className="slider-row">
-                      <div className="slider-row-head"><span>채도</span><strong>{hsl.saturation}%</strong></div>
+                      <div className="slider-row-head"><span>채도</span><NumberField value={hsl.saturation} min={-100} max={100} suffix="%" compact width={52} onChange={(v) => setHsl({ ...hsl, saturation: v })} /></div>
                       <input type="range" className="slider" min={-100} max={100} value={hsl.saturation} onChange={(e) => setHsl({ ...hsl, saturation: Number(e.target.value) })} />
                     </div>
                     <div className="slider-row">
-                      <div className="slider-row-head"><span>명도</span><strong>{hsl.lightness}%</strong></div>
+                      <div className="slider-row-head"><span>명도</span><NumberField value={hsl.lightness} min={-100} max={100} suffix="%" compact width={52} onChange={(v) => setHsl({ ...hsl, lightness: v })} /></div>
                       <input type="range" className="slider" min={-100} max={100} value={hsl.lightness} onChange={(e) => setHsl({ ...hsl, lightness: Number(e.target.value) })} />
                     </div>
                   </>
@@ -368,15 +369,15 @@ export const FilterModal: React.FC = () => {
                 {filterId === 'levels' && (
                   <>
                     <div className="slider-row">
-                      <div className="slider-row-head"><span>블랙 포인트</span><strong>{levels.black}</strong></div>
+                      <div className="slider-row-head"><span>블랙 포인트</span><NumberField value={levels.black} min={0} max={240} compact width={46} onChange={(v) => setLevels({ ...levels, black: v })} /></div>
                       <input type="range" className="slider" min={0} max={240} value={levels.black} onChange={(e) => setLevels({ ...levels, black: Number(e.target.value) })} />
                     </div>
                     <div className="slider-row">
-                      <div className="slider-row-head"><span>감마 (Mid)</span><strong>{levels.gamma.toFixed(2)}</strong></div>
+                      <div className="slider-row-head"><span>감마 (Mid)</span><NumberField value={levels.gamma} min={0.2} max={3} step={0.05} precision={2} compact width={50} onChange={(v) => setLevels({ ...levels, gamma: v })} /></div>
                       <input type="range" className="slider" min={0.2} max={3} step={0.05} value={levels.gamma} onChange={(e) => setLevels({ ...levels, gamma: Number(e.target.value) })} />
                     </div>
                     <div className="slider-row">
-                      <div className="slider-row-head"><span>화이트 포인트</span><strong>{levels.white}</strong></div>
+                      <div className="slider-row-head"><span>화이트 포인트</span><NumberField value={levels.white} min={15} max={255} compact width={46} onChange={(v) => setLevels({ ...levels, white: v })} /></div>
                       <input type="range" className="slider" min={15} max={255} value={levels.white} onChange={(e) => setLevels({ ...levels, white: Number(e.target.value) })} />
                     </div>
                   </>
@@ -385,11 +386,11 @@ export const FilterModal: React.FC = () => {
                 {filterId === 'brightness-contrast' && (
                   <>
                     <div className="slider-row">
-                      <div className="slider-row-head"><span>밝기</span><strong>{bc.brightness}</strong></div>
+                      <div className="slider-row-head"><span>밝기</span><NumberField value={bc.brightness} min={-100} max={100} compact width={48} onChange={(v) => setBc({ ...bc, brightness: v })} /></div>
                       <input type="range" className="slider" min={-100} max={100} value={bc.brightness} onChange={(e) => setBc({ ...bc, brightness: Number(e.target.value) })} />
                     </div>
                     <div className="slider-row">
-                      <div className="slider-row-head"><span>대비</span><strong>{bc.contrast}</strong></div>
+                      <div className="slider-row-head"><span>대비</span><NumberField value={bc.contrast} min={-100} max={100} compact width={48} onChange={(v) => setBc({ ...bc, contrast: v })} /></div>
                       <input type="range" className="slider" min={-100} max={100} value={bc.contrast} onChange={(e) => setBc({ ...bc, contrast: Number(e.target.value) })} />
                     </div>
                   </>
@@ -398,15 +399,15 @@ export const FilterModal: React.FC = () => {
                 {filterId === 'color-balance' && (
                   <>
                     <div className="slider-row">
-                      <div className="slider-row-head"><span>중간톤 R</span><strong>{balance.midtones[0]}</strong></div>
+                      <div className="slider-row-head"><span>중간톤 R</span><NumberField value={balance.midtones[0]} min={-80} max={80} compact width={46} onChange={(v) => setBalance({ ...balance, midtones: [v, balance.midtones[1], balance.midtones[2]] })} /></div>
                       <input type="range" className="slider" min={-80} max={80} value={balance.midtones[0]} onChange={(e) => setBalance({ ...balance, midtones: [Number(e.target.value), balance.midtones[1], balance.midtones[2]] })} />
                     </div>
                     <div className="slider-row">
-                      <div className="slider-row-head"><span>중간톤 G</span><strong>{balance.midtones[1]}</strong></div>
+                      <div className="slider-row-head"><span>중간톤 G</span><NumberField value={balance.midtones[1]} min={-80} max={80} compact width={46} onChange={(v) => setBalance({ ...balance, midtones: [balance.midtones[0], v, balance.midtones[2]] })} /></div>
                       <input type="range" className="slider" min={-80} max={80} value={balance.midtones[1]} onChange={(e) => setBalance({ ...balance, midtones: [balance.midtones[0], Number(e.target.value), balance.midtones[2]] })} />
                     </div>
                     <div className="slider-row">
-                      <div className="slider-row-head"><span>중간톤 B</span><strong>{balance.midtones[2]}</strong></div>
+                      <div className="slider-row-head"><span>중간톤 B</span><NumberField value={balance.midtones[2]} min={-80} max={80} compact width={46} onChange={(v) => setBalance({ ...balance, midtones: [balance.midtones[0], balance.midtones[1], v] })} /></div>
                       <input type="range" className="slider" min={-80} max={80} value={balance.midtones[2]} onChange={(e) => setBalance({ ...balance, midtones: [balance.midtones[0], balance.midtones[1], Number(e.target.value)] })} />
                     </div>
                   </>
@@ -435,35 +436,35 @@ export const FilterModal: React.FC = () => {
 
                 {filterId === 'posterize' && (
                   <div className="slider-row">
-                    <div className="slider-row-head"><span>단계 수</span><strong>{posterizeLevels}</strong></div>
+                    <div className="slider-row-head"><span>단계 수</span><NumberField value={posterizeLevels} min={2} max={16} compact width={44} onChange={setPosterizeLevels} /></div>
                     <input type="range" className="slider" min={2} max={16} value={posterizeLevels} onChange={(e) => setPosterizeLevels(Number(e.target.value))} />
                   </div>
                 )}
 
                 {filterId === 'blur' && (
                   <div className="slider-row">
-                    <div className="slider-row-head"><span>블러 반경</span><strong>{blurRadius}px</strong></div>
+                    <div className="slider-row-head"><span>블러 반경</span><NumberField id="input-filter-blur" value={blurRadius} min={1} max={32} suffix="px" compact width={50} onChange={setBlurRadius} /></div>
                     <input type="range" className="slider" min={1} max={32} value={blurRadius} onChange={(e) => setBlurRadius(Number(e.target.value))} />
                   </div>
                 )}
 
                 {filterId === 'sharpen' && (
                   <div className="slider-row">
-                    <div className="slider-row-head"><span>강도</span><strong>{sharpenAmt.toFixed(2)}</strong></div>
+                    <div className="slider-row-head"><span>강도</span><NumberField value={sharpenAmt} min={0.1} max={2.5} step={0.1} precision={2} compact width={50} onChange={setSharpenAmt} /></div>
                     <input type="range" className="slider" min={0.1} max={2.5} step={0.1} value={sharpenAmt} onChange={(e) => setSharpenAmt(Number(e.target.value))} />
                   </div>
                 )}
 
                 {filterId === 'chromatic' && (
                   <div className="slider-row">
-                    <div className="slider-row-head"><span>RGB 오프셋</span><strong>{chromaticPx}px</strong></div>
+                    <div className="slider-row-head"><span>RGB 오프셋</span><NumberField value={chromaticPx} min={1} max={24} suffix="px" compact width={50} onChange={setChromaticPx} /></div>
                     <input type="range" className="slider" min={1} max={24} value={chromaticPx} onChange={(e) => setChromaticPx(Number(e.target.value))} />
                   </div>
                 )}
 
                 {filterId === 'line-extract' && (
                   <div className="slider-row">
-                    <div className="slider-row-head"><span>휘도 임계값</span><strong>{lineThreshold}</strong></div>
+                    <div className="slider-row-head"><span>휘도 임계값</span><NumberField value={lineThreshold} min={60} max={255} compact width={46} onChange={setLineThreshold} /></div>
                     <input type="range" className="slider" min={60} max={255} value={lineThreshold} onChange={(e) => setLineThreshold(Number(e.target.value))} />
                   </div>
                 )}
@@ -472,9 +473,9 @@ export const FilterModal: React.FC = () => {
           </div>
         </div>
         <div className="modal-footer">
-          {!isAdjSupported && !doc.layers.some((l) => l.id === activeLayerId && l.type === 'raster') && (
+          {!isAdjSupported && !doc.layers.some((l) => l.id === activeLayerId && isDrawableLayer(l)) && (
             <span style={{ marginRight: 'auto', fontSize: 11, color: 'var(--text-muted)' }}>
-              {lang === 'ko' ? '래스터 레이어에서 적용 가능' : 'Requires an active raster layer'}
+              {lang === 'ko' ? '작업 가능한 레이어를 선택하세요' : 'Select a drawable layer'}
             </span>
           )}
           <button className="btn" onClick={close}>{t(lang, 'cancel')}</button>
@@ -483,7 +484,7 @@ export const FilterModal: React.FC = () => {
           )}
           <button
             className="btn primary"
-            disabled={!isAdjSupported && !doc.layers.some((l) => l.id === activeLayerId && l.type === 'raster')}
+            disabled={!isAdjSupported && !doc.layers.some((l) => l.id === activeLayerId && isDrawableLayer(l))}
             onClick={applyToActiveLayer}
           >
             {t(lang, 'applyFilter')}

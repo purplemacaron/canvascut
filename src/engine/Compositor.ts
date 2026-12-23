@@ -1,4 +1,4 @@
-import { NATIVE_BLEND_MODES, type CanvasCutDocument, type Layer, type TextLayerData } from '../types/document';
+import { isDrawableLayer, NATIVE_BLEND_MODES, type CanvasCutDocument, type Layer, type TextLayerData } from '../types/document';
 import type { BufferManager } from './BufferManager';
 import { renderComicPanels, renderSpeechBubble, renderSpeedlines } from './ComicEngine';
 import {
@@ -9,42 +9,98 @@ import {
 } from './FilterEngine';
 import { renderVectorObject } from './VectorEngine';
 
+import { measureTextBounds } from './TransformEngine';
+
 export function renderTextLayer(ctx: CanvasRenderingContext2D, td: TextLayerData): void {
   if (!td.text) return;
   ctx.save();
+  ctx.globalAlpha *= td.opacity ?? 1;
   ctx.translate(td.x, td.y);
   if (td.rotation) ctx.rotate((td.rotation * Math.PI) / 180);
   const style = td.italic ? 'italic ' : '';
-  ctx.font = `${style}${td.fontWeight || 700} ${td.fontSize}px ${td.fontFamily || "'Pretendard Variable', 'Pretendard', sans-serif"}`;
+  const fs = Math.max(8, td.fontSize || 48);
+  ctx.font = `${style}${td.fontWeight || 700} ${fs}px ${td.fontFamily || "'Pretendard Variable', 'Pretendard', sans-serif"}`;
   ctx.textAlign = td.align || 'left';
   ctx.textBaseline = 'top';
   ctx.lineJoin = 'round';
 
+  // Optional background box / badge drawn behind text
+  if (td.bgColor && td.bgColor !== 'transparent') {
+    const localBounds = measureTextBounds({ ...td, x: 0, y: 0, rotation: 0 });
+    const radius = Math.max(0, td.bgRadius ?? 6);
+    ctx.save();
+    ctx.fillStyle = td.bgColor;
+    ctx.beginPath();
+    ctx.roundRect(localBounds.x, localBounds.y, localBounds.width, localBounds.height, radius);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Optional drop shadow on text glyphs
+  const applyShadow = () => {
+    if (td.shadowEnabled) {
+      ctx.shadowColor = td.shadowColor || 'rgba(0,0,0,0.45)';
+      ctx.shadowBlur = td.shadowBlur ?? 10;
+      ctx.shadowOffsetX = td.shadowOffsetX ?? 0;
+      ctx.shadowOffsetY = td.shadowOffsetY ?? 4;
+    }
+  };
+  const clearShadow = () => {
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+  };
+
+  const decThick = Math.max(1.5, fs * 0.065);
   const lines = td.text.split('\n');
   if (td.vertical) {
     ctx.textAlign = 'center';
-    const colW = td.fontSize * (td.lineHeight || 1.25);
-    const charH = td.fontSize * (1.05 + td.letterSpacing / Math.max(12, td.fontSize));
+    const colW = fs * (td.lineHeight || 1.25);
+    const charH = fs * (1.05 + td.letterSpacing / Math.max(12, fs));
     lines.forEach((line, ci) => {
       const chars = Array.from(line);
       const x = -ci * colW;
       chars.forEach((ch, ri) => {
         const y = ri * charH;
         if (td.outlineWidth > 0) {
+          applyShadow();
           ctx.strokeStyle = td.outlineColor || '#ffffff';
           ctx.lineWidth = td.outlineWidth * 2;
           ctx.strokeText(ch, x, y);
+          clearShadow();
         }
+        if (td.outlineWidth <= 0) applyShadow();
         ctx.fillStyle = td.color || '#111317';
         ctx.fillText(ch, x, y);
+        clearShadow();
       });
+      if ((td.underline || td.strikethrough) && chars.length > 0) {
+        ctx.save();
+        ctx.strokeStyle = td.color || '#111317';
+        ctx.lineWidth = decThick;
+        const totalH = chars.length * charH;
+        if (td.underline) {
+          ctx.beginPath();
+          ctx.moveTo(x + fs * 0.55, 0);
+          ctx.lineTo(x + fs * 0.55, totalH);
+          ctx.stroke();
+        }
+        if (td.strikethrough) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, totalH);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     });
   } else {
-    const lineH = td.fontSize * (td.lineHeight || 1.3);
+    const lineH = fs * (td.lineHeight || 1.3);
     lines.forEach((line, i) => {
       const y = i * lineH;
+      let lineW = 0;
       if (td.letterSpacing && td.letterSpacing !== 0) {
-        // Manual tracking support
         const chars = Array.from(line);
         let total = 0;
         const widths = chars.map((ch) => {
@@ -53,28 +109,59 @@ export function renderTextLayer(ctx: CanvasRenderingContext2D, td: TextLayerData
           return w;
         });
         total -= td.letterSpacing;
+        lineW = Math.max(0, total);
         let cx = td.align === 'center' ? -total / 2 : td.align === 'right' ? -total : 0;
         const savedAlign = ctx.textAlign;
         ctx.textAlign = 'left';
         chars.forEach((ch, idx) => {
           if (td.outlineWidth > 0) {
+            applyShadow();
             ctx.strokeStyle = td.outlineColor || '#ffffff';
             ctx.lineWidth = td.outlineWidth * 2;
             ctx.strokeText(ch, cx, y);
+            clearShadow();
           }
+          if (td.outlineWidth <= 0) applyShadow();
           ctx.fillStyle = td.color || '#111317';
           ctx.fillText(ch, cx, y);
+          clearShadow();
           cx += widths[idx] + td.letterSpacing;
         });
         ctx.textAlign = savedAlign;
       } else {
+        lineW = ctx.measureText(line).width;
         if (td.outlineWidth > 0) {
+          applyShadow();
           ctx.strokeStyle = td.outlineColor || '#ffffff';
           ctx.lineWidth = td.outlineWidth * 2;
           ctx.strokeText(line, 0, y);
+          clearShadow();
         }
+        if (td.outlineWidth <= 0) applyShadow();
         ctx.fillStyle = td.color || '#111317';
         ctx.fillText(line, 0, y);
+        clearShadow();
+      }
+      if ((td.underline || td.strikethrough) && lineW > 0) {
+        const startX = td.align === 'center' ? -lineW / 2 : td.align === 'right' ? -lineW : 0;
+        ctx.save();
+        ctx.strokeStyle = td.color || '#111317';
+        ctx.lineWidth = decThick;
+        if (td.underline) {
+          const uy = y + fs * 0.98;
+          ctx.beginPath();
+          ctx.moveTo(startX, uy);
+          ctx.lineTo(startX + lineW, uy);
+          ctx.stroke();
+        }
+        if (td.strikethrough) {
+          const sy = y + fs * 0.52;
+          ctx.beginPath();
+          ctx.moveTo(startX, sy);
+          ctx.lineTo(startX + lineW, sy);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
     });
   }
@@ -124,32 +211,35 @@ export class Compositor {
     const frame = frameOverride ?? doc.animation.currentFrame;
     let hasContent = false;
 
-    if (layer.type === 'raster') {
-      const key = this.buffers.getBufferKey(layer.id, layer.isAnimated, frame, false);
-      const buf = this.buffers.get(key);
-      if (buf) {
-        ctx.drawImage(buf, 0, 0);
-        hasContent = true;
-      }
-    } else if (layer.type === 'vector' && layer.vectorObjects) {
+    const key = this.buffers.getBufferKey(layer.id, layer.isAnimated, frame, false);
+    const buf = this.buffers.get(key);
+    if (buf) {
+      ctx.drawImage(buf, 0, 0);
+      hasContent = true;
+    }
+    if (layer.comicPanels?.length) {
+      renderComicPanels(ctx, layer.comicPanels);
+      hasContent = true;
+    }
+    if (layer.vectorObjects?.length) {
       for (const obj of layer.vectorObjects) {
         if (!obj.visible) continue;
         renderVectorObject(ctx, obj);
         hasContent = true;
       }
-    } else if (layer.type === 'text' && layer.textData) {
-      renderTextLayer(ctx, layer.textData);
+    }
+    if (layer.speedlineData) {
+      renderSpeedlines(ctx, layer.speedlineData, doc.width, doc.height);
       hasContent = true;
-    } else if (layer.type === 'comic-panel' && layer.comicPanels) {
-      renderComicPanels(ctx, layer.comicPanels);
-      hasContent = true;
-    } else if (layer.type === 'comic-bubble' && layer.comicBubbles) {
+    }
+    if (layer.comicBubbles?.length) {
       for (const b of layer.comicBubbles) {
         renderSpeechBubble(ctx, b);
         hasContent = true;
       }
-    } else if (layer.type === 'speedline' && layer.speedlineData) {
-      renderSpeedlines(ctx, layer.speedlineData, doc.width, doc.height);
+    }
+    if (layer.textData) {
+      renderTextLayer(ctx, layer.textData);
       hasContent = true;
     }
 
@@ -403,7 +493,7 @@ export class Compositor {
         const drawOnion = (f: number, color: string, alpha: number) => {
           if (f < 0 || f >= doc.animation.frameCount || f === frame) return;
           for (const l of doc.layers) {
-            if (!l.visible || !l.isAnimated || l.type !== 'raster') continue;
+            if (!l.visible || !l.isAnimated || !isDrawableLayer(l)) continue;
             const buf = this.buffers.get(`${l.id}:${f}`);
             if (!buf) continue;
             tctx.clearRect(0, 0, width, height);
@@ -484,6 +574,28 @@ export class Compositor {
     }
 
     return refCanvas;
+  }
+
+  renderLayerThumb(
+    layer: Layer,
+    doc: CanvasCutDocument,
+    frame: number,
+    maxW = 32,
+    maxH = 26
+  ): HTMLCanvasElement | null {
+    if (!isDrawableLayer(layer)) return null;
+    const scratch = this.buffers.getScratch('layerThumb', doc.width, doc.height);
+    const has = this.renderLayerContent(layer, doc, scratch, frame);
+    if (!has) return null;
+    const scale = Math.min(maxW / doc.width, maxH / doc.height);
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(doc.width * scale));
+    out.height = Math.max(1, Math.round(doc.height * scale));
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(scratch, 0, 0, out.width, out.height);
+    return out;
   }
 
   renderFrameThumbnail(doc: CanvasCutDocument, frame: number, maxW = 112, maxH = 76): string {

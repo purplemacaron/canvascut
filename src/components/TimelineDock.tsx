@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo } from 'react';
 import { Copy, Film, Pause, Play, Plus, Repeat, Trash2, X } from 'lucide-react';
+import { isDrawableLayer } from '../types/document';
+import { NumberField } from './NumberField';
 import { t } from '../i18n/translations';
 import { engine, useStudioStore } from '../store/useStudioStore';
 
@@ -82,14 +84,14 @@ export const TimelineDock: React.FC = () => {
           </button>
           <label className="opt-item">
             <span>{t(lang, 'fps')}</span>
-            <input
-              type="number"
-              className="input mono"
-              style={{ width: 48, height: 22 }}
+            <NumberField
+              id="input-anim-fps"
+              value={doc.animation.fps}
               min={1}
               max={30}
-              value={doc.animation.fps}
-              onChange={(e) => setAnimationFps(Number(e.target.value))}
+              compact
+              width={46}
+              onChange={setAnimationFps}
             />
           </label>
           <button
@@ -99,7 +101,7 @@ export const TimelineDock: React.FC = () => {
             <LayersGhost size={12} />
             {t(lang, 'onionSkin')}
           </button>
-          {activeLayer?.type === 'raster' && (
+          {isDrawableLayer(activeLayer) && (
             <button
               className={`chip ${activeLayer.isAnimated ? 'active' : ''}`}
               onClick={() => toggleLayerAnimated(activeLayer.id)}

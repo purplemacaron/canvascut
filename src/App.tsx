@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { CanvasViewport } from './components/CanvasViewport';
 import { CommandPalette } from './components/CommandPalette';
+import { HomeScreen } from './components/HomeScreen';
 import { MobileWorkspace } from './components/MobileWorkspace';
 import { CanvasResizeModal } from './components/modals/CanvasResizeModal';
+import { DownloadModal } from './components/modals/DownloadModal';
 import { ExportModal } from './components/modals/ExportModal';
 import { FilterModal } from './components/modals/FilterModal';
 import { ProjectGalleryModal } from './components/modals/ProjectGalleryModal';
@@ -16,10 +18,13 @@ import { ToolBar } from './components/ToolBar';
 import { ToolOptionsBar } from './components/ToolOptionsBar';
 import { TopBar } from './components/TopBar';
 import { eventToCombo, SHORTCUT_ACTIONS, type ShortcutActionId } from './data/shortcuts';
+import { getRasterContentBounds } from './engine/TransformEngine';
 import { engine, useStudioStore } from './store/useStudioStore';
 import type { ToolId } from './types/tools';
 
 export const App: React.FC = () => {
+  const viewMode = useStudioStore((s) => s.viewMode);
+  const toastMessage = useStudioStore((s) => s.toastMessage);
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 860px)').matches : false
   );
@@ -99,12 +104,24 @@ export const App: React.FC = () => {
           } else if (st.selectedPanelRef) {
             st.deleteComicPanel(st.selectedPanelRef.layerId, st.selectedPanelRef.panelId);
           } else if (st.selectedBubbleId) {
-            const bl = st.doc.layers.find((l) => l.id === st.activeLayerId && l.type === 'comic-bubble');
+            const bl = st.doc.layers.find((l) => l.id === st.activeLayerId && Boolean(l.comicBubbles?.length));
             if (bl) st.deleteSpeechBubble(bl.id, st.selectedBubbleId);
           } else {
             const al = st.doc.layers.find((l) => l.id === st.activeLayerId);
-            if (al?.type === 'text' && st.activeTool === 'vector-select') {
-              st.deleteLayer(al.id);
+            if (al?.textData && st.activeTool === 'vector-select') {
+              const key = engine.buffers.getBufferKey(al.id, al.isAnimated, st.doc.animation.currentFrame, false);
+              const buf = engine.buffers.get(key);
+              const hasOtherContent =
+                Boolean(al.vectorObjects?.length) ||
+                Boolean(al.comicPanels?.length) ||
+                Boolean(al.comicBubbles?.length) ||
+                Boolean(al.speedlineData) ||
+                Boolean(buf && getRasterContentBounds(buf));
+              if (hasOtherContent || st.doc.layers.length <= 1) {
+                st.updateLayer(al.id, { textData: undefined }, '텍스트 삭제');
+              } else {
+                st.deleteLayer(al.id);
+              }
             } else if (engine.selection.active || st.activeTool.startsWith('select') || st.activeTool === 'lasso' || st.activeTool === 'magic-wand') {
               st.clearActiveLayer();
             }
@@ -117,7 +134,7 @@ export const App: React.FC = () => {
           break;
         case 'file:open':
           e.preventDefault();
-          st.setActiveModal('gallery');
+          void st.goHome();
           break;
         case 'file:save':
           e.preventDefault();
@@ -171,6 +188,13 @@ export const App: React.FC = () => {
       const st = useStudioStore.getState();
       if (st.isRecordingShortcut) return;
 
+      if (e.key === 'Escape' && st.activeModal) {
+        st.setActiveModal(null);
+        return;
+      }
+
+      if (st.viewMode === 'home') return;
+
       if (e.key === 'Escape') {
         if (st.showCommandPalette) {
           st.setShowCommandPalette(false);
@@ -178,10 +202,6 @@ export const App: React.FC = () => {
         }
         if (st.showRadialMenu) {
           st.closeRadialMenu();
-          return;
-        }
-        if (st.activeModal) {
-          st.setActiveModal(null);
           return;
         }
       }
@@ -203,9 +223,10 @@ export const App: React.FC = () => {
     };
 
     const onPaste = (e: ClipboardEvent) => {
+      const st = useStudioStore.getState();
+      if (st.viewMode === 'home') return;
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
-      const st = useStudioStore.getState();
       const items = e.clipboardData?.items;
       let externalBlob: File | null = null;
       if (items) {
@@ -262,6 +283,25 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  if (viewMode === 'home') {
+    return (
+      <>
+        <HomeScreen isMobile={isMobile} />
+        <DownloadModal />
+        {toastMessage && (
+          <div
+            className="canvas-toast"
+            id="canvas-toast"
+            key={toastMessage.id}
+            style={{ position: 'fixed', top: 'auto', bottom: 20, left: '50%', transform: 'translateX(-50%)', zIndex: 1000 }}
+          >
+            {toastMessage.text}
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className={`app-shell ${isMobile ? 'is-mobile' : ''}`}>
       <TopBar isMobile={isMobile} />
@@ -285,6 +325,7 @@ export const App: React.FC = () => {
       <ProjectGalleryModal />
       <ShortcutsModal />
       <CanvasResizeModal />
+      <DownloadModal />
     </div>
   );
 };

@@ -5,6 +5,7 @@ import { importPSD, parseProjectFile } from '../../storage/exporters';
 import { deleteProjectFromDB, listProjectsFromDB } from '../../storage/projectDB';
 import { engine, useStudioStore } from '../../store/useStudioStore';
 import type { ProjectSummary } from '../../types/document';
+import { NumberField } from '../NumberField';
 
 export const ProjectGalleryModal: React.FC = () => {
   const activeModal = useStudioStore((s) => s.activeModal);
@@ -114,15 +115,15 @@ export const ProjectGalleryModal: React.FC = () => {
               </label>
               <label className="prop-field" style={{ width: 82 }}>
                 <span>너비 (px)</span>
-                <input type="number" className="input mono" value={newW} onChange={(e) => setNewW(Math.max(64, Number(e.target.value)))} />
+                <NumberField value={newW} min={64} max={8000} suffix="px" onChange={setNewW} />
               </label>
               <label className="prop-field" style={{ width: 82 }}>
                 <span>높이 (px)</span>
-                <input type="number" className="input mono" value={newH} onChange={(e) => setNewH(Math.max(64, Number(e.target.value)))} />
+                <NumberField value={newH} min={64} max={8000} suffix="px" onChange={setNewH} />
               </label>
               <label className="prop-field" style={{ width: 70 }}>
                 <span>DPI</span>
-                <input type="number" className="input mono" value={newDpi} onChange={(e) => setNewDpi(Math.max(72, Number(e.target.value)))} />
+                <NumberField value={newDpi} min={72} max={600} onChange={setNewDpi} />
               </label>
               <label className="prop-field" style={{ width: 46 }}>
                 <span>배경</span>

@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import { computeColorHarmony, hexToHsv, hexToRgb, hsvToHex, rgbToHex } from '../../engine/math';
 import { t } from '../../i18n/translations';
 import { useStudioStore } from '../../store/useStudioStore';
+import { NumberField } from '../NumberField';
 
 export const ColorPanel: React.FC = () => {
   const primaryColor = useStudioStore((s) => s.primaryColor);
@@ -187,11 +188,31 @@ export const ColorPanel: React.FC = () => {
           <label className="prop-field">
             <span>HEX</span>
             <input
+              id="input-color-hex"
               className="input mono"
               value={hexDraft}
               onChange={(e) => {
-                setHexDraft(e.target.value);
-                if (/^#[0-9a-fA-F]{6}$/.test(e.target.value)) setPrimaryColor(e.target.value);
+                const raw = e.target.value;
+                setHexDraft(raw);
+                const clean = raw.trim().replace(/^#/, '');
+                if (/^[0-9a-fA-F]{6}$/.test(clean)) setPrimaryColor(`#${clean.toLowerCase()}`);
+              }}
+              onBlur={() => {
+                const clean = hexDraft.trim().replace(/^#/, '');
+                if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+                  const full = `#${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`.toLowerCase();
+                  setPrimaryColor(full);
+                  setHexDraft(full);
+                } else if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+                  const full = `#${clean.toLowerCase()}`;
+                  setPrimaryColor(full);
+                  setHexDraft(full);
+                } else {
+                  setHexDraft(primaryColor);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
               }}
             />
           </label>
@@ -207,15 +228,24 @@ export const ColorPanel: React.FC = () => {
         </div>
 
         <div className="slider-row">
-          <div className="slider-row-head"><span>R</span><strong>{r}</strong></div>
+          <div className="slider-row-head">
+            <span>R</span>
+            <NumberField id="input-color-r" value={r} min={0} max={255} compact width={46} onChange={(v) => setPrimaryColor(rgbToHex(v, g, b))} />
+          </div>
           <input type="range" className="slider" min={0} max={255} value={r} onChange={(e) => setPrimaryColor(rgbToHex(Number(e.target.value), g, b))} />
         </div>
         <div className="slider-row">
-          <div className="slider-row-head"><span>G</span><strong>{g}</strong></div>
+          <div className="slider-row-head">
+            <span>G</span>
+            <NumberField id="input-color-g" value={g} min={0} max={255} compact width={46} onChange={(v) => setPrimaryColor(rgbToHex(r, v, b))} />
+          </div>
           <input type="range" className="slider" min={0} max={255} value={g} onChange={(e) => setPrimaryColor(rgbToHex(r, Number(e.target.value), b))} />
         </div>
         <div className="slider-row">
-          <div className="slider-row-head"><span>B</span><strong>{b}</strong></div>
+          <div className="slider-row-head">
+            <span>B</span>
+            <NumberField id="input-color-b" value={b} min={0} max={255} compact width={46} onChange={(v) => setPrimaryColor(rgbToHex(r, g, v))} />
+          </div>
           <input type="range" className="slider" min={0} max={255} value={b} onChange={(e) => setPrimaryColor(rgbToHex(r, g, Number(e.target.value)))} />
         </div>
       </div>

@@ -191,14 +191,16 @@ export function measureTextBounds(td: TextLayerData): Rect {
   const lh = td.lineHeight || 1.25;
   const ls = td.letterSpacing || 0;
 
+  const bgPad = td.bgColor && td.bgColor !== 'transparent' ? (td.bgPadding ?? 10) : 0;
+  const outPad = Math.max(td.outlineWidth || 0, bgPad);
   if (td.vertical) {
     const colW = fs * lh;
     const charH = fs * (1.05 + ls / Math.max(12, fs));
     const maxChars = Math.max(1, ...lines.map((l) => Array.from(l).length));
-    const w = Math.max(40, lines.length * colW + (td.outlineWidth || 0) * 2);
-    const h = Math.max(24, maxChars * charH + (td.outlineWidth || 0) * 2);
-    const left = td.x - (lines.length - 1) * colW - colW / 2 - (td.outlineWidth || 0);
-    const top = td.y - (td.outlineWidth || 0);
+    const w = Math.max(40, lines.length * colW + outPad * 2);
+    const h = Math.max(24, maxChars * charH + outPad * 2);
+    const left = td.x - (lines.length - 1) * colW - colW / 2 - outPad;
+    const top = td.y - outPad;
     return { x: left, y: top, width: w, height: h };
   }
 
@@ -220,7 +222,6 @@ export function measureTextBounds(td: TextLayerData): Rect {
     maxLineW = Math.max(40, ...lines.map((l) => l.length * fs * 0.65));
   }
 
-  const outPad = td.outlineWidth || 0;
   const width = Math.max(40, maxLineW + outPad * 2);
   const height = Math.max(24, lines.length * fs * lh + outPad * 2);
   let x = td.x - outPad;
@@ -642,19 +643,22 @@ export function collectPeerRects(
   const rects: Rect[] = [];
   for (const l of layers) {
     if (!l.visible) continue;
-    if (l.type === 'vector' && l.vectorObjects) {
+    if (l.vectorObjects) {
       for (const o of l.vectorObjects) {
         if (!o.visible || exclude.vectorIds?.has(o.id)) continue;
         rects.push(getObjectBounds(o));
       }
-    } else if (l.type === 'text' && l.textData && l.id !== exclude.textLayerId) {
+    }
+    if (l.textData && l.id !== exclude.textLayerId) {
       rects.push(measureTextBounds(l.textData));
-    } else if (l.type === 'comic-bubble' && l.comicBubbles) {
+    }
+    if (l.comicBubbles) {
       for (const b of l.comicBubbles) {
         if (b.id === exclude.bubbleId) continue;
         rects.push({ x: b.x - b.width / 2, y: b.y - b.height / 2, width: b.width, height: b.height });
       }
-    } else if (l.type === 'comic-panel' && l.comicPanels) {
+    }
+    if (l.comicPanels) {
       for (const p of l.comicPanels) {
         if (p.id === exclude.panelId) continue;
         rects.push(getComicPanelBounds(p));

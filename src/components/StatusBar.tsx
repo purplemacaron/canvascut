@@ -3,6 +3,8 @@ import { Minus, Plus } from 'lucide-react';
 import { t } from '../i18n/translations';
 import { useStudioStore } from '../store/useStudioStore';
 
+import { NumberField } from './NumberField';
+
 type CoordListener = (x: number, y: number) => void;
 let coordListener: CoordListener | null = null;
 
@@ -72,7 +74,17 @@ export const StatusBar: React.FC = () => {
         {doc.cmykProof && <span className="statusbar-item">CMYK</span>}
         {viewport.flipH && <span className="statusbar-item">H</span>}
         {viewport.flipV && <span className="statusbar-item">V</span>}
-        <span className="statusbar-item">{Math.round(viewport.rotation)}°</span>
+        <NumberField
+          id="input-status-rotation"
+          value={Math.round(viewport.rotation)}
+          min={-180}
+          max={180}
+          suffix="°"
+          compact
+          width={50}
+          ariaLabel="Rotation"
+          onChange={(v) => setViewport({ rotation: v })}
+        />
         <div className="statusbar-zoom">
           <button
             className="statusbar-btn"
@@ -97,9 +109,17 @@ export const StatusBar: React.FC = () => {
           >
             <Plus size={11} />
           </button>
-          <button className="statusbar-item statusbar-btn" onClick={requestFitView} title={t(lang, 'resetView')}>
-            {Math.round(viewport.zoom * 100)}%
-          </button>
+          <NumberField
+            id="input-status-zoom"
+            value={Math.round(viewport.zoom * 100)}
+            min={10}
+            max={800}
+            suffix="%"
+            compact
+            width={52}
+            ariaLabel="Zoom"
+            onChange={(v) => setViewport({ zoom: v / 100 })}
+          />
           <button className="statusbar-btn text" onClick={requestFitView}>
             {lang === 'ko' ? '맞춤' : 'Fit'}
           </button>

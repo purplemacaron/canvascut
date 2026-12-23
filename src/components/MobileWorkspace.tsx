@@ -22,6 +22,7 @@ import {
   Menu,
   MessageSquare,
   Minus,
+  MonitorDown,
   Moon,
   MousePointer2,
   Move,
@@ -44,6 +45,9 @@ import {
 import { t } from '../i18n/translations';
 import { useStudioStore } from '../store/useStudioStore';
 import type { AntiAliasLevel, CanvasSmoothingMode, MobileSheetId, ToolId } from '../types/tools';
+import { REPO_URL } from '../utils/pwaInstall';
+import { GitHubIcon } from './GitHubIcon';
+import { NumberField } from './NumberField';
 import { BrushPanel } from './panels/BrushPanel';
 import { ColorPanel } from './panels/ColorPanel';
 import { LayersPanel } from './panels/LayersPanel';
@@ -118,12 +122,13 @@ function ContrastIcon() {
 }
 
 const TouchVerticalSlider: React.FC<{
+  id?: string;
   value: number;
   min: number;
   max: number;
-  label: string;
+  suffix?: string;
   onChange: (val: number) => void;
-}> = ({ value, min, max, label, onChange }) => {
+}> = ({ id, value, min, max, suffix, onChange }) => {
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
 
@@ -139,7 +144,16 @@ const TouchVerticalSlider: React.FC<{
 
   return (
     <div className="mobile-vslider">
-      <span className="mobile-vslider-label mono">{label}</span>
+      <NumberField
+        id={id}
+        value={Math.round(value)}
+        min={min}
+        max={max}
+        suffix={suffix}
+        compact
+        width={suffix ? 42 : 34}
+        onChange={onChange}
+      />
       <div
         ref={trackRef}
         className="mobile-vslider-track"
@@ -239,17 +253,18 @@ export const MobileWorkspace: React.FC<{ isMobile: boolean }> = ({ isMobile }) =
       {isBrushLike && showMobileSliders && !mobileSheet && (
         <div className="mobile-edge-sliders" id="mobile-edge-sliders">
           <TouchVerticalSlider
+            id="input-mobile-brush-size"
             value={brushSettings.size}
             min={1}
             max={200}
-            label={`${Math.round(brushSettings.size)}`}
             onChange={(v) => updateBrushSettings({ size: Math.round(v) })}
           />
           <TouchVerticalSlider
+            id="input-mobile-brush-opacity"
             value={brushSettings.opacity * 100}
             min={5}
             max={100}
-            label={`${Math.round(brushSettings.opacity * 100)}%`}
+            suffix="%"
             onChange={(v) => updateBrushSettings({ opacity: v / 100 })}
           />
           <button
@@ -357,8 +372,8 @@ export const MobileWorkspace: React.FC<{ isMobile: boolean }> = ({ isMobile }) =
               {mobileSheet === 'menu' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div className="mobile-menu-grid">
-                    <button className="mobile-menu-item" onClick={() => { setMobileSheet(null); setActiveModal('gallery'); }}>
-                      <Grid3x3 size={16} /><span>{t(lang, 'projects')}</span>
+                    <button className="mobile-menu-item" onClick={() => { setMobileSheet(null); void useStudioStore.getState().goHome(); }}>
+                      <Grid3x3 size={16} /><span>{lang === 'ko' ? '내 캔버스' : 'Canvases'}</span>
                     </button>
                     <button className="mobile-menu-item" onClick={() => { setMobileSheet(null); fileInputRef.current?.click(); }}>
                       <ImagePlus size={16} /><span>{t(lang, 'importImage')}</span>
@@ -471,6 +486,29 @@ export const MobileWorkspace: React.FC<{ isMobile: boolean }> = ({ isMobile }) =
                     <button className="btn" style={{ height: 36 }} onClick={toggleLang}>
                       {lang === 'ko' ? 'English' : '한국어'}
                     </button>
+                    <button
+                      id="m-btn-download"
+                      className="btn"
+                      style={{ height: 36 }}
+                      onClick={() => {
+                        setMobileSheet(null);
+                        setActiveModal('download');
+                      }}
+                    >
+                      <MonitorDown size={14} />
+                      {lang === 'ko' ? '다운로드' : 'Download'}
+                    </button>
+                    <a
+                      id="m-btn-github"
+                      className="btn"
+                      style={{ height: 36, textDecoration: 'none' }}
+                      href={REPO_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <GitHubIcon size={14} />
+                      GitHub
+                    </a>
                   </div>
                 </div>
               )}

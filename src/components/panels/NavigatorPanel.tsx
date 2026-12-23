@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { FlipHorizontal, FlipVertical, RotateCcw } from 'lucide-react';
 import { t } from '../../i18n/translations';
 import { engine, useStudioStore } from '../../store/useStudioStore';
+import { NumberField } from '../NumberField';
 
 export const NavigatorPanel: React.FC = () => {
   const doc = useStudioStore((s) => s.doc);
@@ -86,7 +87,10 @@ export const NavigatorPanel: React.FC = () => {
       </div>
 
       <div className="slider-row">
-        <div className="slider-row-head"><span>확대/축소</span><strong>{Math.round(viewport.zoom * 100)}%</strong></div>
+        <div className="slider-row-head">
+          <span>확대/축소</span>
+          <NumberField id="input-nav-zoom" value={Math.round(viewport.zoom * 100)} min={10} max={800} suffix="%" compact width={56} onChange={(v) => setViewport({ zoom: v / 100 })} />
+        </div>
         <input
           type="range"
           className="slider"
@@ -99,7 +103,10 @@ export const NavigatorPanel: React.FC = () => {
       </div>
 
       <div className="slider-row">
-        <div className="slider-row-head"><span>캔버스 회전</span><strong>{Math.round(viewport.rotation)}°</strong></div>
+        <div className="slider-row-head">
+          <span>캔버스 회전</span>
+          <NumberField id="input-nav-rotation" value={Math.round(viewport.rotation)} min={-180} max={180} suffix="°" compact width={56} onChange={(v) => setViewport({ rotation: v })} />
+        </div>
         <input
           type="range"
           className="slider"

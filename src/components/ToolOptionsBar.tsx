@@ -19,11 +19,22 @@ import {
   Trash2,
 } from 'lucide-react';
 import { formatShortcut } from '../data/shortcuts';
+import { CANVAS_FONTS, TEXT_STYLE_PRESETS } from '../data/typography';
 import { getComicPanelBounds } from '../engine/TransformEngine';
+import { computePathBounds, dashArrayFromKind, dashKindFromArray } from '../engine/VectorEngine';
 import { t } from '../i18n/translations';
 import { BRUSH_PRESETS, useStudioStore } from '../store/useStudioStore';
-import type { BubbleStyle, SymmetryMode } from '../types/document';
-import type { AntiAliasLevel, LiquifyMode, ShapeCreationKind, ToolId } from '../types/tools';
+import type { BubbleStyle, SymmetryMode, TextLayerData } from '../types/document';
+import type {
+  AntiAliasLevel,
+  LiquifyMode,
+  ShapeCreationKind,
+  ShapeFillMode,
+  StrokeCapKind,
+  StrokeDashKind,
+  ToolId,
+} from '../types/tools';
+import { NumberField } from './NumberField';
 
 const TOOL_LABEL_KEYS: Record<ToolId, string> = {
   brush: 'toolBrush',
@@ -51,18 +62,30 @@ const TOOL_LABEL_KEYS: Record<ToolId, string> = {
   rotate: 'toolRotate',
 };
 
+const QUICK_TEXT_PRESET_IDS = ['title', 'body', 'webtoon', 'sfx', 'caption', 'badge'];
+
 export const ToolOptionsBar: React.FC = () => {
   const uiMode = useStudioStore((s) => s.uiMode);
   const lang = useStudioStore((s) => s.lang);
   const doc = useStudioStore((s) => s.doc);
   const activeTool = useStudioStore((s) => s.activeTool);
   const activeLayerId = useStudioStore((s) => s.activeLayerId);
+  const primaryColor = useStudioStore((s) => s.primaryColor);
   const brushPresetId = useStudioStore((s) => s.brushPresetId);
   const brushSettings = useStudioStore((s) => s.brushSettings);
   const transparentColor = useStudioStore((s) => s.transparentColor);
   const liquifyMode = useStudioStore((s) => s.liquifyMode);
   const liquifyStrength = useStudioStore((s) => s.liquifyStrength);
   const shapeKind = useStudioStore((s) => s.shapeKind);
+  const shapeFillMode = useStudioStore((s) => s.shapeFillMode);
+  const shapeStrokeWidth = useStudioStore((s) => s.shapeStrokeWidth);
+  const shapeStrokeDash = useStudioStore((s) => s.shapeStrokeDash);
+  const shapeCornerRadius = useStudioStore((s) => s.shapeCornerRadius);
+  const penFillMode = useStudioStore((s) => s.penFillMode);
+  const penStrokeWidth = useStudioStore((s) => s.penStrokeWidth);
+  const penStrokeDash = useStudioStore((s) => s.penStrokeDash);
+  const penStrokeCap = useStudioStore((s) => s.penStrokeCap);
+  const textDefaults = useStudioStore((s) => s.textDefaults);
   const bubbleStyle = useStudioStore((s) => s.bubbleStyle);
   const fillTolerance = useStudioStore((s) => s.fillTolerance);
   const fillExpand = useStudioStore((s) => s.fillExpand);
@@ -78,6 +101,7 @@ export const ToolOptionsBar: React.FC = () => {
   const linkComicGutters = useStudioStore((s) => s.linkComicGutters);
   const resizingCanvasFrame = useStudioStore((s) => s.resizingCanvasFrame);
   const selectedObjectIds = useStudioStore((s) => s.selectedObjectIds);
+  const selectedNodeIndex = useStudioStore((s) => s.selectedNodeIndex);
   const selectedPanelRef = useStudioStore((s) => s.selectedPanelRef);
 
   const selectBrushPreset = useStudioStore((s) => s.selectBrushPreset);
@@ -86,6 +110,10 @@ export const ToolOptionsBar: React.FC = () => {
   const setLiquifyMode = useStudioStore((s) => s.setLiquifyMode);
   const setLiquifyStrength = useStudioStore((s) => s.setLiquifyStrength);
   const setShapeKind = useStudioStore((s) => s.setShapeKind);
+  const setShapeOptions = useStudioStore((s) => s.setShapeOptions);
+  const setPenOptions = useStudioStore((s) => s.setPenOptions);
+  const setTextDefaults = useStudioStore((s) => s.setTextDefaults);
+  const applyTextStylePreset = useStudioStore((s) => s.applyTextStylePreset);
   const setBubbleStyle = useStudioStore((s) => s.setBubbleStyle);
   const setFillOptions = useStudioStore((s) => s.setFillOptions);
   const setSelectionOptions = useStudioStore((s) => s.setSelectionOptions);
@@ -95,10 +123,15 @@ export const ToolOptionsBar: React.FC = () => {
   const setLinkComicGutters = useStudioStore((s) => s.setLinkComicGutters);
   const setResizingCanvasFrame = useStudioStore((s) => s.setResizingCanvasFrame);
   const setActiveModal = useStudioStore((s) => s.setActiveModal);
+  const setActiveTool = useStudioStore((s) => s.setActiveTool);
   const triggerRasterTransform = useStudioStore((s) => s.triggerRasterTransform);
   const addComicPanel = useStudioStore((s) => s.addComicPanel);
   const applyComicLayout = useStudioStore((s) => s.applyComicLayout);
   const updateRulers = useStudioStore((s) => s.updateRulers);
+  const updateLayer = useStudioStore((s) => s.updateLayer);
+  const updateVectorObject = useStudioStore((s) => s.updateVectorObject);
+  const convertSelectedToPath = useStudioStore((s) => s.convertSelectedToPath);
+  const setSelectedNodeIndex = useStudioStore((s) => s.setSelectedNodeIndex);
   const alignSelectedObjects = useStudioStore((s) => s.alignSelectedObjects);
   const autoLayoutSelectedObjects = useStudioStore((s) => s.autoLayoutSelectedObjects);
   const booleanSelectedObjects = useStudioStore((s) => s.booleanSelectedObjects);
@@ -141,6 +174,61 @@ export const ToolOptionsBar: React.FC = () => {
     ? doc.layers.find((l) => l.id === selectedPanelRef.layerId)?.comicPanels?.find((p) => p.id === selectedPanelRef.panelId)
     : undefined;
 
+  const activeTextStyle: Omit<TextLayerData, 'text' | 'x' | 'y'> = activeLayer?.textData
+    ? activeLayer.textData
+    : { ...textDefaults, color: textDefaults.color || primaryColor };
+
+  const patchTextStyle = (patch: Partial<Omit<TextLayerData, 'text' | 'x' | 'y'>>) => {
+    setTextDefaults(patch);
+    if (activeLayer?.textData) {
+      updateLayer(activeLayer.id, { textData: { ...activeLayer.textData, ...patch } });
+    }
+  };
+
+  const shapeIsLinear = shapeKind === 'line' || shapeKind === 'arrow';
+  const shapeHasStroke = shapeIsLinear || shapeFillMode !== 'fill';
+
+  const setNodeSmooth = (smooth: boolean) => {
+    if (!selectedVec?.nodes || selectedNodeIndex === null) return;
+    const nodes = selectedVec.nodes.map((n, i) => {
+      if (i !== selectedNodeIndex) return n;
+      if (!smooth) {
+        return { ...n, type: 'corner' as const, cp1x: undefined, cp1y: undefined, cp2x: undefined, cp2y: undefined };
+      }
+      const prev = selectedVec.nodes![(i - 1 + selectedVec.nodes!.length) % selectedVec.nodes!.length];
+      const next = selectedVec.nodes![(i + 1) % selectedVec.nodes!.length];
+      const dx = (next.x - prev.x) * 0.25;
+      const dy = (next.y - prev.y) * 0.25;
+      const tx = Math.abs(dx) + Math.abs(dy) < 4 ? 36 : dx;
+      const ty = Math.abs(dx) + Math.abs(dy) < 4 ? 0 : dy;
+      return { ...n, type: 'smooth' as const, cp1x: n.x - tx, cp1y: n.y - ty, cp2x: n.x + tx, cp2y: n.y + ty };
+    });
+    updateVectorObject(selectedVec.id, { nodes }, true);
+  };
+
+  const addNodeMidpoint = () => {
+    if (!selectedVec?.nodes || selectedVec.nodes.length < 2) return;
+    const nodes = [...selectedVec.nodes];
+    const idx = selectedNodeIndex !== null ? Math.min(selectedNodeIndex, nodes.length - 1) : nodes.length - 1;
+    const nextIdx = selectedVec.closed ? (idx + 1) % nodes.length : Math.min(idx + 1, nodes.length - 1);
+    const a = nodes[idx];
+    const b = idx === nextIdx ? nodes[Math.max(0, idx - 1)] : nodes[nextIdx];
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, type: 'corner' as const };
+    const insertAt = idx === nextIdx ? idx : idx + 1;
+    nodes.splice(insertAt, 0, mid);
+    const bounds = computePathBounds(nodes);
+    updateVectorObject(selectedVec.id, { nodes, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, true);
+    setSelectedNodeIndex(insertAt);
+  };
+
+  const deleteSelectedNode = () => {
+    if (!selectedVec?.nodes || selectedNodeIndex === null || selectedVec.nodes.length <= 2) return;
+    const nodes = selectedVec.nodes.filter((_, i) => i !== selectedNodeIndex);
+    const bounds = computePathBounds(nodes);
+    updateVectorObject(selectedVec.id, { nodes, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, true);
+    setSelectedNodeIndex(Math.min(selectedNodeIndex, nodes.length - 1));
+  };
+
   return (
     <div className="optbar" id="tool-options-bar">
       <span className="opt-tool-name">{t(lang, TOOL_LABEL_KEYS[activeTool])}</span>
@@ -168,10 +256,19 @@ export const ToolOptionsBar: React.FC = () => {
               className="slider opt-slider"
               min={1}
               max={240}
-              value={brushSettings.size}
+              value={Math.min(240, brushSettings.size)}
               onChange={(e) => updateBrushSettings({ size: Number(e.target.value) })}
             />
-            <span className="mono">{Math.round(brushSettings.size)}px</span>
+            <NumberField
+              id="input-opt-brush-size"
+              value={Math.round(brushSettings.size)}
+              min={1}
+              max={400}
+              suffix="px"
+              compact
+              width={50}
+              onChange={(v) => updateBrushSettings({ size: v })}
+            />
           </label>
           <label className="opt-item">
             <span>{t(lang, 'opacity')}</span>
@@ -184,7 +281,16 @@ export const ToolOptionsBar: React.FC = () => {
               value={brushSettings.opacity}
               onChange={(e) => updateBrushSettings({ opacity: Number(e.target.value) })}
             />
-            <span className="mono">{Math.round(brushSettings.opacity * 100)}%</span>
+            <NumberField
+              id="input-opt-brush-opacity"
+              value={Math.round(brushSettings.opacity * 100)}
+              min={5}
+              max={100}
+              suffix="%"
+              compact
+              width={48}
+              onChange={(v) => updateBrushSettings({ opacity: v / 100 })}
+            />
           </label>
           <label className="opt-item">
             <span>{t(lang, 'stabilization')}</span>
@@ -197,7 +303,15 @@ export const ToolOptionsBar: React.FC = () => {
               value={brushSettings.stabilization}
               onChange={(e) => updateBrushSettings({ stabilization: Number(e.target.value) })}
             />
-            <span className="mono">{brushSettings.stabilization}</span>
+            <NumberField
+              id="input-opt-stabilization"
+              value={brushSettings.stabilization}
+              min={0}
+              max={10}
+              compact
+              width={36}
+              onChange={(v) => updateBrushSettings({ stabilization: v })}
+            />
           </label>
           <div className="divider-v" />
           <div className="opt-item" style={{ gap: 2 }}>
@@ -309,10 +423,10 @@ export const ToolOptionsBar: React.FC = () => {
               className="slider opt-slider"
               min={20}
               max={260}
-              value={brushSettings.size}
+              value={Math.min(260, brushSettings.size)}
               onChange={(e) => updateBrushSettings({ size: Number(e.target.value) })}
             />
-            <span className="mono">{Math.round(brushSettings.size)}px</span>
+            <NumberField value={Math.round(brushSettings.size)} min={20} max={400} suffix="px" compact width={52} onChange={(v) => updateBrushSettings({ size: v })} />
           </label>
           <label className="opt-item">
             <span>강도</span>
@@ -325,6 +439,7 @@ export const ToolOptionsBar: React.FC = () => {
               value={liquifyStrength}
               onChange={(e) => setLiquifyStrength(Number(e.target.value))}
             />
+            <NumberField value={Math.round(liquifyStrength * 100)} min={10} max={100} suffix="%" compact width={46} onChange={(v) => setLiquifyStrength(v / 100)} />
           </label>
           {(['push', 'bloat', 'pinch', 'twirl-cw', 'twirl-ccw', 'reconstruct'] as LiquifyMode[]).map((m) => (
             <button
@@ -363,7 +478,7 @@ export const ToolOptionsBar: React.FC = () => {
               value={fillTolerance}
               onChange={(e) => setFillOptions({ fillTolerance: Number(e.target.value) })}
             />
-            <span className="mono">{fillTolerance}</span>
+            <NumberField value={fillTolerance} min={1} max={120} compact width={42} onChange={(v) => setFillOptions({ fillTolerance: v })} />
           </label>
           <label className="opt-item">
             <span>{t(lang, 'expand')}</span>
@@ -375,7 +490,7 @@ export const ToolOptionsBar: React.FC = () => {
               value={fillExpand}
               onChange={(e) => setFillOptions({ fillExpand: Number(e.target.value) })}
             />
-            <span className="mono">+{fillExpand}px</span>
+            <NumberField value={fillExpand} min={0} max={8} suffix="px" compact width={44} onChange={(v) => setFillOptions({ fillExpand: v })} />
           </label>
           {activeTool === 'fill' && (
             <>
@@ -391,7 +506,7 @@ export const ToolOptionsBar: React.FC = () => {
                   value={fillCloseGap}
                   onChange={(e) => setFillOptions({ fillCloseGap: Number(e.target.value) })}
                 />
-                <span className="mono">{fillCloseGap}px</span>
+                <NumberField value={fillCloseGap} min={0} max={8} suffix="px" compact width={44} onChange={(v) => setFillOptions({ fillCloseGap: v })} />
               </label>
               <button
                 className={`chip ${fillAntiAlias ? 'active' : ''}`}
@@ -444,7 +559,7 @@ export const ToolOptionsBar: React.FC = () => {
               value={selectionFeather}
               onChange={(e) => setSelectionOptions({ selectionFeather: Number(e.target.value) })}
             />
-            <span className="mono">{selectionFeather}px</span>
+            <NumberField value={selectionFeather} min={0} max={64} suffix="px" compact width={46} onChange={(v) => setSelectionOptions({ selectionFeather: v })} />
           </label>
         </>
       )}
@@ -454,19 +569,325 @@ export const ToolOptionsBar: React.FC = () => {
           {(['rect', 'ellipse', 'polygon', 'star', 'line', 'arrow'] as ShapeCreationKind[]).map((k) => (
             <button
               key={k}
+              id={`shape-kind-${k}`}
               className={`chip ${shapeKind === k ? 'active' : ''}`}
               onClick={() => setShapeKind(k)}
             >
               {t(lang, `shape${k.charAt(0).toUpperCase()}${k.slice(1)}`)}
             </button>
           ))}
+          {!shapeIsLinear && (
+            <>
+              <div className="divider-v" />
+              {(
+                [
+                  ['fill', lang === 'ko' ? '채우기' : 'Fill'],
+                  ['stroke', lang === 'ko' ? '테두리만' : 'Outline'],
+                  ['both', lang === 'ko' ? '채우기+선' : 'Both'],
+                ] as [ShapeFillMode, string][]
+              ).map(([mode, lbl]) => (
+                <button
+                  key={mode}
+                  id={`shape-fill-${mode}`}
+                  className={`chip ${shapeFillMode === mode ? 'active' : ''}`}
+                  onClick={() => setShapeOptions({ shapeFillMode: mode })}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </>
+          )}
+          {shapeHasStroke && (
+            <>
+              <label className="opt-item">
+                <span>{lang === 'ko' ? '두께' : 'W'}</span>
+                <NumberField
+                  id="input-opt-shape-stroke"
+                  value={shapeStrokeWidth}
+                  min={1}
+                  max={60}
+                  suffix="px"
+                  compact
+                  width={48}
+                  onChange={(v) => setShapeOptions({ shapeStrokeWidth: v })}
+                />
+              </label>
+              <div className="opt-item" style={{ gap: 2 }}>
+                {(
+                  [
+                    ['solid', lang === 'ko' ? '실선' : 'Solid'],
+                    ['dashed', lang === 'ko' ? '점선' : 'Dash'],
+                    ['dotted', lang === 'ko' ? '도트' : 'Dot'],
+                  ] as [StrokeDashKind, string][]
+                ).map(([dk, dl]) => (
+                  <button
+                    key={dk}
+                    id={`shape-dash-${dk}`}
+                    className={`chip ${shapeStrokeDash === dk ? 'active' : ''}`}
+                    style={{ padding: '0 5px', height: 20, fontSize: 10 }}
+                    onClick={() => setShapeOptions({ shapeStrokeDash: dk })}
+                  >
+                    {dl}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {shapeKind === 'rect' && (
+            <label className="opt-item">
+              <span>{lang === 'ko' ? '모서리' : 'R'}</span>
+              <NumberField
+                id="input-opt-shape-radius"
+                value={shapeCornerRadius}
+                min={0}
+                max={120}
+                suffix="px"
+                compact
+                width={48}
+                onChange={(v) => setShapeOptions({ shapeCornerRadius: v })}
+              />
+            </label>
+          )}
+        </>
+      )}
+
+      {activeTool === 'pen' && (
+        <>
+          <div className="opt-item" style={{ gap: 2 }}>
+            {(
+              [
+                ['stroke', lang === 'ko' ? '테두리만' : 'Stroke'],
+                ['fill', lang === 'ko' ? '채우기' : 'Fill'],
+                ['both', lang === 'ko' ? '채우기+선' : 'Both'],
+              ] as [ShapeFillMode, string][]
+            ).map(([mode, lbl]) => (
+              <button
+                key={mode}
+                id={`pen-fill-${mode}`}
+                className={`chip ${penFillMode === mode ? 'active' : ''}`}
+                onClick={() => setPenOptions({ penFillMode: mode })}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+          <label className="opt-item">
+            <span>{lang === 'ko' ? '선 두께' : 'Stroke'}</span>
+            <input
+              type="range"
+              className="slider opt-slider"
+              min={1}
+              max={60}
+              value={penStrokeWidth}
+              onChange={(e) => setPenOptions({ penStrokeWidth: Number(e.target.value) })}
+            />
+            <NumberField
+              id="input-opt-pen-stroke"
+              value={penStrokeWidth}
+              min={1}
+              max={60}
+              suffix="px"
+              compact
+              width={48}
+              onChange={(v) => setPenOptions({ penStrokeWidth: v })}
+            />
+          </label>
+          <div className="opt-item" style={{ gap: 2 }}>
+            {(
+              [
+                ['solid', lang === 'ko' ? '실선' : 'Solid'],
+                ['dashed', lang === 'ko' ? '점선' : 'Dash'],
+                ['dotted', lang === 'ko' ? '도트' : 'Dot'],
+              ] as [StrokeDashKind, string][]
+            ).map(([dk, dl]) => (
+              <button
+                key={dk}
+                id={`pen-dash-${dk}`}
+                className={`chip ${penStrokeDash === dk ? 'active' : ''}`}
+                style={{ padding: '0 5px', height: 20, fontSize: 10 }}
+                onClick={() => setPenOptions({ penStrokeDash: dk })}
+              >
+                {dl}
+              </button>
+            ))}
+          </div>
+          <div className="opt-item" style={{ gap: 2 }}>
+            {(
+              [
+                ['round', lang === 'ko' ? '둥글게' : 'Round'],
+                ['butt', lang === 'ko' ? '직각' : 'Butt'],
+                ['square', lang === 'ko' ? '사각' : 'Square'],
+              ] as [StrokeCapKind, string][]
+            ).map(([ck, cl]) => (
+              <button
+                key={ck}
+                className={`chip ${penStrokeCap === ck ? 'active' : ''}`}
+                style={{ padding: '0 5px', height: 20, fontSize: 10 }}
+                onClick={() => setPenOptions({ penStrokeCap: ck })}
+              >
+                {cl}
+              </button>
+            ))}
+          </div>
           <span className="opt-item" style={{ color: 'var(--text-muted)' }}>
-            {lang === 'ko' ? '클릭 또는 드래그 (Shift 정사각)' : 'Click or drag (Shift 1:1)'}
+            {lang === 'ko' ? '클릭: 직선 · 드래그: 곡선 · Backspace: 이전 점 · Enter: 완료' : 'Click: corner · Drag: curve · Enter: done'}
           </span>
         </>
       )}
 
-      {(activeTool === 'vector-select' || activeTool === 'transform' || activeTool === 'node-edit' || activeTool === 'pen' || activeTool === 'frame') && (
+      {activeTool === 'node-edit' && (
+        <>
+          {selectedVec?.kind === 'path' ? (
+            <>
+              <button id="btn-node-smooth" className="chip" disabled={selectedNodeIndex === null} onClick={() => setNodeSmooth(true)}>
+                {lang === 'ko' ? '부드럽게' : 'Smooth'}
+              </button>
+              <button id="btn-node-corner" className="chip" disabled={selectedNodeIndex === null} onClick={() => setNodeSmooth(false)}>
+                {lang === 'ko' ? '꺾임' : 'Corner'}
+              </button>
+              <button id="btn-node-add" className="chip" onClick={addNodeMidpoint}>
+                {lang === 'ko' ? '노드 추가' : 'Add Node'}
+              </button>
+              <button
+                id="btn-node-delete"
+                className="chip"
+                disabled={selectedNodeIndex === null || (selectedVec.nodes?.length ?? 0) <= 2}
+                onClick={deleteSelectedNode}
+              >
+                {lang === 'ko' ? '노드 삭제' : 'Del Node'}
+              </button>
+              <button
+                id="btn-path-toggle-closed"
+                className={`chip ${selectedVec.closed ? 'active' : ''}`}
+                onClick={() => updateVectorObject(selectedVec.id, { closed: !selectedVec.closed }, true)}
+              >
+                {selectedVec.closed ? (lang === 'ko' ? '열기' : 'Open') : (lang === 'ko' ? '닫기' : 'Close')}
+              </button>
+              <div className="divider-v" />
+              <label className="opt-item">
+                <span>{lang === 'ko' ? '선' : 'W'}</span>
+                <NumberField
+                  value={selectedVec.strokeWidth}
+                  min={0}
+                  max={60}
+                  suffix="px"
+                  compact
+                  width={48}
+                  onChange={(v) => {
+                    const dk = dashKindFromArray(selectedVec.strokeDash);
+                    updateVectorObject(selectedVec.id, { strokeWidth: v, strokeDash: dashArrayFromKind(dk, v) }, true);
+                  }}
+                />
+              </label>
+              <button className="btn sm primary" onClick={() => setActiveTool('vector-select')}>
+                {lang === 'ko' ? '완료' : 'Done'}
+              </button>
+            </>
+          ) : selectedVec ? (
+            <>
+              <span className="opt-item" style={{ color: 'var(--text-secondary)' }}>
+                {selectedVec.name}
+              </span>
+              <button id="btn-convert-to-path" className="btn sm primary" onClick={convertSelectedToPath}>
+                {lang === 'ko' ? '패스로 변환 (노드 편집)' : 'Convert to Path'}
+              </button>
+            </>
+          ) : (
+            <span className="opt-item" style={{ color: 'var(--text-muted)' }}>
+              {lang === 'ko' ? '패스나 도형을 클릭해 노드와 곡선 핸들을 조정하세요' : 'Click a path or shape to edit nodes'}
+            </span>
+          )}
+        </>
+      )}
+
+      {activeTool === 'text' && (
+        <>
+          <select
+            id="select-opt-text-font"
+            className="select"
+            style={{ maxWidth: 138 }}
+            value={activeTextStyle.fontFamily}
+            onChange={(e) => patchTextStyle({ fontFamily: e.target.value })}
+          >
+            {CANVAS_FONTS.map((f) => (
+              <option key={f.id} value={f.stack}>
+                {lang === 'ko' ? f.labelKo : f.labelEn}
+              </option>
+            ))}
+          </select>
+          <NumberField
+            id="input-opt-text-size"
+            value={activeTextStyle.fontSize}
+            min={8}
+            max={300}
+            suffix="px"
+            compact
+            width={52}
+            onChange={(v) => patchTextStyle({ fontSize: v })}
+          />
+          <select
+            className="select"
+            style={{ width: 64 }}
+            value={activeTextStyle.fontWeight}
+            onChange={(e) => patchTextStyle({ fontWeight: Number(e.target.value) })}
+          >
+            {[300, 400, 500, 600, 700, 800, 900].map((w) => (
+              <option key={w} value={w}>{w}</option>
+            ))}
+          </select>
+          <div className="opt-item" style={{ gap: 2 }}>
+            <button className={`chip ${activeTextStyle.italic ? 'active' : ''}`} style={{ padding: '0 6px', height: 20, fontStyle: 'italic' }} onClick={() => patchTextStyle({ italic: !activeTextStyle.italic })}>I</button>
+            <button className={`chip ${activeTextStyle.underline ? 'active' : ''}`} style={{ padding: '0 6px', height: 20, textDecoration: 'underline' }} onClick={() => patchTextStyle({ underline: !activeTextStyle.underline })}>U</button>
+            <button className={`chip ${activeTextStyle.strikethrough ? 'active' : ''}`} style={{ padding: '0 6px', height: 20, textDecoration: 'line-through' }} onClick={() => patchTextStyle({ strikethrough: !activeTextStyle.strikethrough })}>S</button>
+            <button className={`chip ${activeTextStyle.vertical ? 'active' : ''}`} style={{ padding: '0 5px', height: 20, fontSize: 10 }} onClick={() => patchTextStyle({ vertical: !activeTextStyle.vertical })}>{lang === 'ko' ? '세로' : 'Vert'}</button>
+          </div>
+          <div className="opt-item" style={{ gap: 2 }}>
+            {(['left', 'center', 'right'] as const).map((al) => (
+              <button
+                key={al}
+                className={`chip ${activeTextStyle.align === al ? 'active' : ''}`}
+                style={{ padding: '0 5px', height: 20, fontSize: 10 }}
+                onClick={() => patchTextStyle({ align: al })}
+              >
+                {al === 'left' ? '좌' : al === 'center' ? '중' : '우'}
+              </button>
+            ))}
+          </div>
+          <label className="opt-item">
+            <span>{lang === 'ko' ? '외곽' : 'Out'}</span>
+            <NumberField
+              id="input-opt-text-outline"
+              value={activeTextStyle.outlineWidth}
+              min={0}
+              max={24}
+              suffix="px"
+              compact
+              width={44}
+              onChange={(v) => patchTextStyle({ outlineWidth: v })}
+            />
+          </label>
+          <div className="divider-v" />
+          <div className="opt-item" style={{ gap: 2 }}>
+            {QUICK_TEXT_PRESET_IDS.map((pid) => {
+              const p = TEXT_STYLE_PRESETS.find((x) => x.id === pid);
+              if (!p) return null;
+              return (
+                <button
+                  key={p.id}
+                  id={`opt-text-preset-${p.id}`}
+                  className="chip"
+                  style={{ padding: '0 5px', height: 20, fontSize: 10 }}
+                  onClick={() => applyTextStylePreset(p.id, false)}
+                >
+                  {lang === 'ko' ? p.nameKo : p.nameEn}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {(activeTool === 'vector-select' || activeTool === 'transform' || activeTool === 'frame') && (
         <>
           {selectedVec ? (
             <span className="opt-item mono">
@@ -537,7 +958,7 @@ export const ToolOptionsBar: React.FC = () => {
               value={comicGutter}
               onChange={(e) => setComicGutter(Number(e.target.value))}
             />
-            <span className="mono">{comicGutter}px</span>
+            <NumberField value={comicGutter} min={4} max={64} suffix="px" compact width={46} onChange={setComicGutter} />
           </label>
           <button className="btn sm" onClick={() => addComicPanel()}>
             <Plus size={11} />

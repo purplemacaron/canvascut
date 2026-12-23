@@ -171,14 +171,26 @@ export function exportPSD(
   const children: PsdLayer[] = [];
   for (const layer of doc.layers) {
     if (layer.type === 'folder' || layer.type === 'adjustment') continue;
+    const hasCompositePayload = Boolean(
+      layer.vectorObjects?.length ||
+      layer.textData ||
+      layer.comicPanels?.length ||
+      layer.comicBubbles?.length ||
+      layer.speedlineData ||
+      layer.effects?.border?.enabled ||
+      layer.effects?.dropShadow?.enabled ||
+      layer.effects?.outerGlow?.enabled ||
+      layer.effects?.screentone?.enabled ||
+      layer.maskEnabled
+    );
     let layerCanvas: HTMLCanvasElement;
-    if (layer.type === 'raster') {
+    if (layer.type === 'raster' && !hasCompositePayload) {
       const key = buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
       const src = buffers.get(key);
       if (!src) continue;
       layerCanvas = src;
     } else {
-      // Rasterize non-raster layer cleanly for PSD compatibility
+      // Rasterize composite/mixed layer cleanly for PSD compatibility
       const singleDoc: CanvasCutDocument = {
         ...doc,
         backgroundColor: 'transparent',

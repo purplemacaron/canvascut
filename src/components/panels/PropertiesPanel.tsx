@@ -14,32 +14,43 @@ import {
   Plus,
   RefreshCw,
   Rows2,
+  Spline,
   Square,
   SquareDot,
   Trash2,
 } from 'lucide-react';
+import { CANVAS_FONTS, TEXT_STYLE_PRESETS } from '../../data/typography';
 import { getComicPanelBounds, scaleComicPanel } from '../../engine/TransformEngine';
+import { dashArrayFromKind, dashKindFromArray } from '../../engine/VectorEngine';
 import { t } from '../../i18n/translations';
 import { useStudioStore } from '../../store/useStudioStore';
-import type { BubbleStyle, PerspectiveMode, ScreentonePattern, SymmetryMode } from '../../types/document';
+import { isDrawableLayer, type BubbleStyle, type PerspectiveMode, type ScreentonePattern, type SymmetryMode } from '../../types/document';
+import type { StrokeCapKind, StrokeDashKind } from '../../types/tools';
+import { NumberField } from '../NumberField';
 
 export const PropertiesPanel: React.FC = () => {
   const doc = useStudioStore((s) => s.doc);
   const lang = useStudioStore((s) => s.lang);
+  const activeTool = useStudioStore((s) => s.activeTool);
   const activeLayerId = useStudioStore((s) => s.activeLayerId);
   const selectedObjectIds = useStudioStore((s) => s.selectedObjectIds);
   const selectedBubbleId = useStudioStore((s) => s.selectedBubbleId);
   const selectedPanelRef = useStudioStore((s) => s.selectedPanelRef);
   const linkComicGutters = useStudioStore((s) => s.linkComicGutters);
+  const primaryColor = useStudioStore((s) => s.primaryColor);
 
   const updateLayer = useStudioStore((s) => s.updateLayer);
+  const addLayer = useStudioStore((s) => s.addLayer);
   const updateVectorObject = useStudioStore((s) => s.updateVectorObject);
   const duplicateVectorObject = useStudioStore((s) => s.duplicateVectorObject);
+  const convertSelectedToPath = useStudioStore((s) => s.convertSelectedToPath);
+  const setActiveTool = useStudioStore((s) => s.setActiveTool);
   const alignSelectedObjects = useStudioStore((s) => s.alignSelectedObjects);
   const distributeSelectedObjects = useStudioStore((s) => s.distributeSelectedObjects);
   const autoLayoutSelectedObjects = useStudioStore((s) => s.autoLayoutSelectedObjects);
   const booleanSelectedObjects = useStudioStore((s) => s.booleanSelectedObjects);
   const applyComicLayout = useStudioStore((s) => s.applyComicLayout);
+  const applyTextStylePreset = useStudioStore((s) => s.applyTextStylePreset);
   const updateSpeechBubble = useStudioStore((s) => s.updateSpeechBubble);
   const duplicateSpeechBubble = useStudioStore((s) => s.duplicateSpeechBubble);
   const deleteSpeechBubble = useStudioStore((s) => s.deleteSpeechBubble);
@@ -55,22 +66,20 @@ export const PropertiesPanel: React.FC = () => {
   const applyStyleToAllPanels = useStudioStore((s) => s.applyStyleToAllPanels);
 
   const activeLayer = doc.layers.find((l) => l.id === activeLayerId);
-  const selectedVector =
-    activeLayer?.type === 'vector'
-      ? activeLayer.vectorObjects?.find((o) => o.id === selectedObjectIds[0])
-      : undefined;
-  const selectedBubble =
-    activeLayer?.type === 'comic-bubble'
-      ? activeLayer.comicBubbles?.find((b) => b.id === (selectedBubbleId ?? activeLayer.comicBubbles?.[0]?.id))
-      : undefined;
+  const selectedVector = activeLayer?.vectorObjects?.find((o) => o.id === selectedObjectIds[0]);
+  const selectedBubble = activeLayer?.comicBubbles?.length
+    ? activeLayer.comicBubbles.find((b) => b.id === (selectedBubbleId ?? activeLayer.comicBubbles?.[0]?.id))
+    : undefined;
   const panelLayer = selectedPanelRef
     ? doc.layers.find((l) => l.id === selectedPanelRef.layerId)
-    : activeLayer?.type === 'comic-panel'
+    : activeLayer?.comicPanels?.length
       ? activeLayer
       : undefined;
   const selectedPanel = selectedPanelRef && panelLayer?.comicPanels
     ? panelLayer.comicPanels.find((p) => p.id === selectedPanelRef.panelId)
     : panelLayer?.comicPanels?.[0];
+
+  const showTextPresetsLauncher = activeTool === 'text' && !activeLayer?.textData;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -107,12 +116,12 @@ export const PropertiesPanel: React.FC = () => {
                   <div className="prop-grid-2">
                     <label className="prop-field">
                       <span>W</span>
-                      <input
-                        type="number"
-                        className="input mono"
+                      <NumberField
                         value={Math.round(b.width)}
-                        onChange={(e) => {
-                          const nw = Math.max(40, Number(e.target.value));
+                        min={40}
+                        max={8000}
+                        suffix="px"
+                        onChange={(nw) => {
                           const scaled = scaleComicPanel(selectedPanel, b, { ...b, width: nw });
                           updateComicPanel(panelLayer.id, selectedPanel.id, { points: scaled.points });
                         }}
@@ -120,12 +129,12 @@ export const PropertiesPanel: React.FC = () => {
                     </label>
                     <label className="prop-field">
                       <span>H</span>
-                      <input
-                        type="number"
-                        className="input mono"
+                      <NumberField
                         value={Math.round(b.height)}
-                        onChange={(e) => {
-                          const nh = Math.max(40, Number(e.target.value));
+                        min={40}
+                        max={8000}
+                        suffix="px"
+                        onChange={(nh) => {
                           const scaled = scaleComicPanel(selectedPanel, b, { ...b, height: nh });
                           updateComicPanel(panelLayer.id, selectedPanel.id, { points: scaled.points });
                         }}
@@ -136,13 +145,21 @@ export const PropertiesPanel: React.FC = () => {
                   <div className="slider-row">
                     <div className="slider-row-head">
                       <span>{lang === 'ko' ? '테두리 두께' : 'Border'}</span>
-                      <strong>{Math.round(selectedPanel.borderWidth)}px</strong>
+                      <NumberField
+                        value={Math.round(selectedPanel.borderWidth)}
+                        min={0}
+                        max={24}
+                        suffix="px"
+                        compact
+                        width={48}
+                        onChange={(v) => updateComicPanel(panelLayer.id, selectedPanel.id, { borderWidth: v })}
+                      />
                     </div>
                     <input
                       type="range"
                       className="slider"
                       min={0}
-                      max={20}
+                      max={24}
                       value={selectedPanel.borderWidth}
                       onChange={(e) => updateComicPanel(panelLayer.id, selectedPanel.id, { borderWidth: Number(e.target.value) })}
                     />
@@ -232,224 +249,529 @@ export const PropertiesPanel: React.FC = () => {
       )}
 
       {/* Vector Object Properties */}
-      {selectedVector && (
+      {selectedVector && (() => {
+        const dashKind = dashKindFromArray(selectedVector.strokeDash);
+        const isLinear = selectedVector.kind === 'line' || selectedVector.kind === 'arrow';
+        return (
+          <>
+            <div className="divider-h" />
+            <div className="panel-section">
+              <div className="panel-title">
+                <span>도형 · {selectedVector.name}</span>
+                <span style={{ display: 'flex', gap: 2 }}>
+                  <button
+                    className="icon-btn sm"
+                    title={selectedVector.kind === 'path' ? '노드 편집' : '패스로 변환'}
+                    onClick={() => (selectedVector.kind === 'path' ? setActiveTool('node-edit') : convertSelectedToPath())}
+                  >
+                    <Spline size={12} />
+                  </button>
+                  <button className="icon-btn sm" title={t(lang, 'duplicate')} onClick={() => duplicateVectorObject(selectedVector.id)}>
+                    <Copy size={12} />
+                  </button>
+                </span>
+              </div>
+              <div className="prop-grid-2">
+                <label className="prop-field">
+                  <span>X</span>
+                  <NumberField value={Math.round(selectedVector.x)} min={-4000} max={12000} suffix="px" onChange={(v) => updateVectorObject(selectedVector.id, { x: v })} />
+                </label>
+                <label className="prop-field">
+                  <span>Y</span>
+                  <NumberField value={Math.round(selectedVector.y)} min={-4000} max={12000} suffix="px" onChange={(v) => updateVectorObject(selectedVector.id, { y: v })} />
+                </label>
+                <label className="prop-field">
+                  <span>W</span>
+                  <NumberField value={Math.round(selectedVector.width)} min={4} max={8000} suffix="px" onChange={(v) => updateVectorObject(selectedVector.id, { width: v })} />
+                </label>
+                <label className="prop-field">
+                  <span>H</span>
+                  <NumberField value={Math.round(selectedVector.height)} min={4} max={8000} suffix="px" onChange={(v) => updateVectorObject(selectedVector.id, { height: v })} />
+                </label>
+              </div>
+              <div className="slider-row">
+                <div className="slider-row-head">
+                  <span>{t(lang, 'angle')}</span>
+                  <NumberField value={Math.round(selectedVector.rotation || 0)} min={-180} max={180} suffix="°" compact width={50} onChange={(v) => updateVectorObject(selectedVector.id, { rotation: v })} />
+                </div>
+                <input type="range" className="slider" min={-180} max={180} value={selectedVector.rotation || 0} onChange={(e) => updateVectorObject(selectedVector.id, { rotation: Number(e.target.value) })} />
+              </div>
+              <div className="slider-row">
+                <div className="slider-row-head">
+                  <span>{t(lang, 'opacity')}</span>
+                  <NumberField value={Math.round((selectedVector.opacity ?? 1) * 100)} min={0} max={100} suffix="%" compact width={50} onChange={(v) => updateVectorObject(selectedVector.id, { opacity: v / 100 })} />
+                </div>
+                <input type="range" className="slider" min={0} max={1} step={0.01} value={selectedVector.opacity ?? 1} onChange={(e) => updateVectorObject(selectedVector.id, { opacity: Number(e.target.value) })} />
+              </div>
+
+              {!isLinear && (
+                <div className="prop-field">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span>{t(lang, 'fill')}</span>
+                    <div style={{ display: 'flex', gap: 2 }}>
+                      <button
+                        id="btn-vec-fill-none"
+                        className={`chip ${selectedVector.fill.type === 'none' ? 'active' : ''}`}
+                        style={{ height: 18, padding: '0 6px', fontSize: 10 }}
+                        onClick={() => updateVectorObject(selectedVector.id, { fill: { ...selectedVector.fill, type: 'none' } }, true)}
+                      >
+                        없음
+                      </button>
+                      <button
+                        id="btn-vec-fill-solid"
+                        className={`chip ${selectedVector.fill.type !== 'none' ? 'active' : ''}`}
+                        style={{ height: 18, padding: '0 6px', fontSize: 10 }}
+                        onClick={() =>
+                          updateVectorObject(
+                            selectedVector.id,
+                            {
+                              fill: {
+                                ...selectedVector.fill,
+                                type: 'solid',
+                                color: selectedVector.fill.color?.startsWith('#') ? selectedVector.fill.color : primaryColor,
+                              },
+                            },
+                            true
+                          )
+                        }
+                      >
+                        단색
+                      </button>
+                    </div>
+                  </div>
+                  {selectedVector.fill.type !== 'none' && (
+                    <input
+                      type="color"
+                      className="input"
+                      style={{ padding: 2 }}
+                      value={selectedVector.fill.color?.startsWith('#') ? selectedVector.fill.color : primaryColor}
+                      onChange={(e) => updateVectorObject(selectedVector.id, { fill: { ...selectedVector.fill, type: 'solid', color: e.target.value } })}
+                    />
+                  )}
+                </div>
+              )}
+
+              <div className="prop-field">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span>{t(lang, 'stroke')}</span>
+                  <div style={{ display: 'flex', gap: 2 }}>
+                    <button
+                      className={`chip ${selectedVector.strokeWidth === 0 ? 'active' : ''}`}
+                      style={{ height: 18, padding: '0 6px', fontSize: 10 }}
+                      onClick={() => updateVectorObject(selectedVector.id, { strokeWidth: 0 }, true)}
+                    >
+                      없음
+                    </button>
+                    <input
+                      type="color"
+                      style={{ width: 22, height: 18, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
+                      value={selectedVector.stroke?.startsWith('#') ? selectedVector.stroke : '#111317'}
+                      onChange={(e) =>
+                        updateVectorObject(selectedVector.id, {
+                          stroke: e.target.value,
+                          strokeWidth: selectedVector.strokeWidth > 0 ? selectedVector.strokeWidth : 4,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="slider-row">
+                  <div className="slider-row-head">
+                    <span>{t(lang, 'strokeWidth')}</span>
+                    <NumberField
+                      id="input-vec-stroke-width"
+                      value={selectedVector.strokeWidth}
+                      min={0}
+                      max={60}
+                      suffix="px"
+                      compact
+                      width={48}
+                      onChange={(v) =>
+                        updateVectorObject(selectedVector.id, {
+                          strokeWidth: v,
+                          strokeDash: dashArrayFromKind(dashKind, v),
+                        })
+                      }
+                    />
+                  </div>
+                  <input
+                    type="range"
+                    className="slider"
+                    min={0}
+                    max={40}
+                    value={Math.min(40, selectedVector.strokeWidth)}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      updateVectorObject(selectedVector.id, {
+                        strokeWidth: v,
+                        strokeDash: dashArrayFromKind(dashKind, v),
+                      });
+                    }}
+                  />
+                </div>
+                {selectedVector.strokeWidth > 0 && (
+                  <>
+                    <div className="prop-grid-3">
+                      {(['solid', 'dashed', 'dotted'] as StrokeDashKind[]).map((dk) => (
+                        <button
+                          key={dk}
+                          className={`chip ${dashKind === dk ? 'active' : ''}`}
+                          onClick={() => updateVectorObject(selectedVector.id, { strokeDash: dashArrayFromKind(dk, selectedVector.strokeWidth) }, true)}
+                        >
+                          {dk === 'solid' ? '실선' : dk === 'dashed' ? '점선' : '도트'}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="prop-grid-3">
+                      {(['round', 'butt', 'square'] as StrokeCapKind[]).map((ck) => (
+                        <button
+                          key={ck}
+                          className={`chip ${(selectedVector.strokeCap ?? 'round') === ck ? 'active' : ''}`}
+                          onClick={() => updateVectorObject(selectedVector.id, { strokeCap: ck }, true)}
+                        >
+                          {ck === 'round' ? '둥글게' : ck === 'butt' ? '직각' : '사각'}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {(selectedVector.kind === 'rect' || selectedVector.kind === 'frame') && (
+                <div className="slider-row">
+                  <div className="slider-row-head">
+                    <span>{t(lang, 'cornerRadius')}</span>
+                    <NumberField value={selectedVector.cornerRadius ?? 0} min={0} max={120} suffix="px" compact width={48} onChange={(v) => updateVectorObject(selectedVector.id, { cornerRadius: v })} />
+                  </div>
+                  <input type="range" className="slider" min={0} max={120} value={selectedVector.cornerRadius ?? 0} onChange={(e) => updateVectorObject(selectedVector.id, { cornerRadius: Number(e.target.value) })} />
+                </div>
+              )}
+
+              {selectedVector.kind === 'polygon' && (
+                <div className="slider-row">
+                  <div className="slider-row-head">
+                    <span>꼭짓점 수</span>
+                    <NumberField value={selectedVector.sides ?? 6} min={3} max={24} compact width={44} onChange={(v) => updateVectorObject(selectedVector.id, { sides: v })} />
+                  </div>
+                  <input type="range" className="slider" min={3} max={24} value={selectedVector.sides ?? 6} onChange={(e) => updateVectorObject(selectedVector.id, { sides: Number(e.target.value) })} />
+                </div>
+              )}
+
+              {selectedVector.kind === 'star' && (
+                <>
+                  <div className="slider-row">
+                    <div className="slider-row-head">
+                      <span>별 꼭짓점</span>
+                      <NumberField value={selectedVector.points ?? 5} min={3} max={24} compact width={44} onChange={(v) => updateVectorObject(selectedVector.id, { points: v })} />
+                    </div>
+                    <input type="range" className="slider" min={3} max={24} value={selectedVector.points ?? 5} onChange={(e) => updateVectorObject(selectedVector.id, { points: Number(e.target.value) })} />
+                  </div>
+                  <div className="slider-row">
+                    <div className="slider-row-head">
+                      <span>안쪽 반경</span>
+                      <NumberField value={Math.round((selectedVector.innerRatio ?? 0.45) * 100)} min={10} max={95} suffix="%" compact width={48} onChange={(v) => updateVectorObject(selectedVector.id, { innerRatio: v / 100 })} />
+                    </div>
+                    <input type="range" className="slider" min={0.1} max={0.95} step={0.01} value={selectedVector.innerRatio ?? 0.45} onChange={(e) => updateVectorObject(selectedVector.id, { innerRatio: Number(e.target.value) })} />
+                  </div>
+                </>
+              )}
+
+              {selectedVector.kind === 'path' ? (
+                <div className="prop-grid-2">
+                  <button
+                    className={`chip ${selectedVector.closed ? 'active' : ''}`}
+                    onClick={() => updateVectorObject(selectedVector.id, { closed: !selectedVector.closed }, true)}
+                  >
+                    {selectedVector.closed ? '패스 열기' : '패스 닫기'}
+                  </button>
+                  <button className="btn sm primary" onClick={() => setActiveTool('node-edit')}>
+                    <Spline size={11} />노드 편집
+                  </button>
+                </div>
+              ) : (
+                <button className="btn sm" onClick={convertSelectedToPath}>
+                  <Spline size={11} />패스로 변환 (노드 편집)
+                </button>
+              )}
+
+              <div className="panel-title" style={{ marginTop: 2 }}>{t(lang, 'align')} & {t(lang, 'booleanOps')}</div>
+              <div style={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
+                <button className="icon-btn sm" onClick={() => alignSelectedObjects('left')}><AlignStartVertical size={13} /></button>
+                <button className="icon-btn sm" onClick={() => alignSelectedObjects('center-x')}><AlignCenterVertical size={13} /></button>
+                <button className="icon-btn sm" onClick={() => alignSelectedObjects('right')}><AlignEndVertical size={13} /></button>
+                <button className="icon-btn sm" onClick={() => alignSelectedObjects('top')}><AlignStartHorizontal size={13} /></button>
+                <button className="icon-btn sm" onClick={() => alignSelectedObjects('center-y')}><AlignCenterHorizontal size={13} /></button>
+                <button className="icon-btn sm" onClick={() => alignSelectedObjects('bottom')}><AlignEndHorizontal size={13} /></button>
+                <button className="chip" onClick={() => distributeSelectedObjects('x')}>분배X</button>
+                <button className="chip" onClick={() => autoLayoutSelectedObjects('row')}>Row</button>
+                <button className="chip" onClick={() => autoLayoutSelectedObjects('column')}>Col</button>
+              </div>
+              {selectedObjectIds.length >= 2 && (
+                <div className="prop-grid-4">
+                  <button className="btn sm" onClick={() => booleanSelectedObjects('union')}><Combine size={11} />합</button>
+                  <button className="btn sm" onClick={() => booleanSelectedObjects('subtract')}><MinusSquare size={11} />차</button>
+                  <button className="btn sm" onClick={() => booleanSelectedObjects('intersect')}><SquareDot size={11} />교</button>
+                  <button className="btn sm" onClick={() => booleanSelectedObjects('exclude')}>XOR</button>
+                </div>
+              )}
+            </div>
+          </>
+        );
+      })()}
+
+      {/* Text Style Preset Launcher (when Text tool active and active layer has no text yet) */}
+      {showTextPresetsLauncher && (
         <>
           <div className="divider-h" />
           <div className="panel-section">
-            <div className="panel-title">
-              <span>벡터 · {selectedVector.name}</span>
-              <button className="icon-btn sm" title={t(lang, 'duplicate')} onClick={() => duplicateVectorObject(selectedVector.id)}>
-                <Copy size={12} />
-              </button>
+            <div className="panel-title">{lang === 'ko' ? '텍스트 스타일 추가' : 'Text Presets'}</div>
+            <div className="text-preset-grid">
+              {TEXT_STYLE_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  id={`text-preset-${p.id}`}
+                  className="text-preset-btn"
+                  onClick={() => applyTextStylePreset(p.id, true)}
+                >
+                  <span
+                    className="text-preset-sample"
+                    style={{
+                      fontFamily: p.style.fontFamily,
+                      fontWeight: p.style.fontWeight ?? 700,
+                      fontStyle: p.style.italic ? 'italic' : 'normal',
+                      letterSpacing: p.style.letterSpacing ? `${Math.max(-1, p.style.letterSpacing * 0.25)}px` : undefined,
+                      background: p.style.bgColor || undefined,
+                      color: p.style.bgColor ? '#fff' : undefined,
+                      padding: p.style.bgColor ? '1px 5px' : undefined,
+                      borderRadius: p.style.bgColor ? 3 : undefined,
+                    }}
+                  >
+                    {lang === 'ko' ? p.sampleKo.replace('\n', ' ') : p.sampleEn}
+                  </span>
+                  <span className="text-preset-label">{lang === 'ko' ? p.nameKo : p.nameEn}</span>
+                </button>
+              ))}
             </div>
-            <div className="prop-grid-2">
-              <label className="prop-field">
-                <span>X</span>
-                <input type="number" className="input mono" value={Math.round(selectedVector.x)} onChange={(e) => updateVectorObject(selectedVector.id, { x: Number(e.target.value) })} />
-              </label>
-              <label className="prop-field">
-                <span>Y</span>
-                <input type="number" className="input mono" value={Math.round(selectedVector.y)} onChange={(e) => updateVectorObject(selectedVector.id, { y: Number(e.target.value) })} />
-              </label>
-              <label className="prop-field">
-                <span>W</span>
-                <input type="number" className="input mono" value={Math.round(selectedVector.width)} onChange={(e) => updateVectorObject(selectedVector.id, { width: Math.max(4, Number(e.target.value)) })} />
-              </label>
-              <label className="prop-field">
-                <span>H</span>
-                <input type="number" className="input mono" value={Math.round(selectedVector.height)} onChange={(e) => updateVectorObject(selectedVector.id, { height: Math.max(4, Number(e.target.value)) })} />
-              </label>
-            </div>
-            <div className="slider-row">
-              <div className="slider-row-head"><span>{t(lang, 'angle')}</span><strong>{Math.round(selectedVector.rotation || 0)}°</strong></div>
-              <input type="range" className="slider" min={-180} max={180} value={selectedVector.rotation || 0} onChange={(e) => updateVectorObject(selectedVector.id, { rotation: Number(e.target.value) })} />
-            </div>
-            <div className="prop-grid-2">
-              <label className="prop-field">
-                <span>{t(lang, 'fill')}</span>
-                <input
-                  type="color"
-                  className="input"
-                  style={{ padding: 2 }}
-                  value={selectedVector.fill.color?.startsWith('#') ? selectedVector.fill.color : '#2f80ed'}
-                  onChange={(e) => updateVectorObject(selectedVector.id, { fill: { ...selectedVector.fill, type: 'solid', color: e.target.value } })}
-                />
-              </label>
-              <label className="prop-field">
-                <span>{t(lang, 'stroke')}</span>
-                <input
-                  type="color"
-                  className="input"
-                  style={{ padding: 2 }}
-                  value={selectedVector.stroke || '#111317'}
-                  onChange={(e) => updateVectorObject(selectedVector.id, { stroke: e.target.value })}
-                />
-              </label>
-            </div>
-            <div className="slider-row">
-              <div className="slider-row-head"><span>{t(lang, 'strokeWidth')}</span><strong>{selectedVector.strokeWidth}px</strong></div>
-              <input type="range" className="slider" min={0} max={24} value={selectedVector.strokeWidth} onChange={(e) => updateVectorObject(selectedVector.id, { strokeWidth: Number(e.target.value) })} />
-            </div>
-            {selectedVector.kind === 'rect' && (
-              <div className="slider-row">
-                <div className="slider-row-head"><span>{t(lang, 'cornerRadius')}</span><strong>{selectedVector.cornerRadius ?? 0}px</strong></div>
-                <input type="range" className="slider" min={0} max={120} value={selectedVector.cornerRadius ?? 0} onChange={(e) => updateVectorObject(selectedVector.id, { cornerRadius: Number(e.target.value) })} />
-              </div>
-            )}
-            <div className="panel-title" style={{ marginTop: 2 }}>{t(lang, 'align')} & {t(lang, 'booleanOps')}</div>
-            <div style={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-              <button className="icon-btn sm" onClick={() => alignSelectedObjects('left')}><AlignStartVertical size={13} /></button>
-              <button className="icon-btn sm" onClick={() => alignSelectedObjects('center-x')}><AlignCenterVertical size={13} /></button>
-              <button className="icon-btn sm" onClick={() => alignSelectedObjects('right')}><AlignEndVertical size={13} /></button>
-              <button className="icon-btn sm" onClick={() => alignSelectedObjects('top')}><AlignStartHorizontal size={13} /></button>
-              <button className="icon-btn sm" onClick={() => alignSelectedObjects('center-y')}><AlignCenterHorizontal size={13} /></button>
-              <button className="icon-btn sm" onClick={() => alignSelectedObjects('bottom')}><AlignEndHorizontal size={13} /></button>
-              <button className="chip" onClick={() => distributeSelectedObjects('x')}>분배X</button>
-              <button className="chip" onClick={() => autoLayoutSelectedObjects('row')}>Row</button>
-              <button className="chip" onClick={() => autoLayoutSelectedObjects('column')}>Col</button>
-            </div>
-            {selectedObjectIds.length >= 2 && (
-              <div className="prop-grid-4">
-                <button className="btn sm" onClick={() => booleanSelectedObjects('union')}><Combine size={11} />합</button>
-                <button className="btn sm" onClick={() => booleanSelectedObjects('subtract')}><MinusSquare size={11} />차</button>
-                <button className="btn sm" onClick={() => booleanSelectedObjects('intersect')}><SquareDot size={11} />교</button>
-                <button className="btn sm" onClick={() => booleanSelectedObjects('exclude')}>XOR</button>
-              </div>
-            )}
           </div>
         </>
       )}
 
-      {/* Text Layer Properties */}
-      {activeLayer?.type === 'text' && activeLayer.textData && (
-        <>
-          <div className="divider-h" />
-          <div className="panel-section">
-            <div className="panel-title">타이포그래피</div>
-            <textarea
-              className="input"
-              style={{ minHeight: 54, padding: 6, resize: 'vertical' }}
-              value={activeLayer.textData.text}
-              onChange={(e) =>
-                updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, text: e.target.value } })
-              }
-            />
-            <select
-              className="select"
-              value={activeLayer.textData.fontFamily}
-              onChange={(e) =>
-                updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, fontFamily: e.target.value } })
-              }
-            >
-              <option value="'Pretendard Variable', 'Pretendard', sans-serif">Pretendard</option>
-              <option value="'Pretendard Variable', sans-serif">고딕 (Sans)</option>
-              <option value="Georgia, serif">명조 (Serif)</option>
-              <option value="'Pretendard Variable', ui-monospace, monospace">고정폭 (Mono)</option>
-            </select>
-            <div className="prop-grid-3">
-              <label className="prop-field">
-                <span>X</span>
-                <input
-                  type="number"
-                  className="input mono"
-                  value={Math.round(activeLayer.textData.x)}
-                  onChange={(e) => updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, x: Number(e.target.value) } })}
-                />
-              </label>
-              <label className="prop-field">
-                <span>Y</span>
-                <input
-                  type="number"
-                  className="input mono"
-                  value={Math.round(activeLayer.textData.y)}
-                  onChange={(e) => updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, y: Number(e.target.value) } })}
-                />
-              </label>
-              <label className="prop-field">
-                <span>{t(lang, 'angle')}</span>
-                <input
-                  type="number"
-                  className="input mono"
-                  value={Math.round(activeLayer.textData.rotation || 0)}
-                  onChange={(e) => updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, rotation: Number(e.target.value) } })}
-                />
-              </label>
-            </div>
-            <div className="prop-grid-2">
-              <label className="prop-field">
-                <span>{t(lang, 'size')}</span>
-                <input
-                  type="number"
-                  className="input mono"
-                  value={activeLayer.textData.fontSize}
-                  onChange={(e) =>
-                    updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, fontSize: Math.max(8, Number(e.target.value)) } })
-                  }
-                />
-              </label>
-              <label className="prop-field">
-                <span>색상</span>
-                <input
-                  type="color"
-                  className="input"
-                  style={{ padding: 2 }}
-                  value={activeLayer.textData.color}
-                  onChange={(e) =>
-                    updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, color: e.target.value } })
-                  }
-                />
-              </label>
-            </div>
-            <div className="prop-grid-2">
-              <select
-                className="select"
-                value={activeLayer.textData.fontWeight}
-                onChange={(e) => updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, fontWeight: Number(e.target.value) } })}
-              >
-                <option value={400}>Regular (400)</option>
-                <option value={500}>Medium (500)</option>
-                <option value={600}>SemiBold (600)</option>
-                <option value={700}>Bold (700)</option>
-                <option value={800}>ExtraBold (800)</option>
-                <option value={900}>Black (900)</option>
-              </select>
-              <div className="segmented" style={{ width: '100%' }}>
-                {(['left', 'center', 'right'] as const).map((al) => (
+      {/* Rich Typography Section */}
+      {activeLayer?.textData && (() => {
+        const td = activeLayer.textData;
+        const patchText = (patch: Partial<typeof td>, hist?: string) =>
+          updateLayer(activeLayer.id, { textData: { ...td, ...patch } }, hist);
+        return (
+          <>
+            <div className="divider-h" />
+            <div className="panel-section">
+              <div className="panel-title">
+                <span>타이포그래피</span>
+                <button
+                  className="btn sm"
+                  style={{ height: 20, fontSize: 10, padding: '0 6px' }}
+                  onClick={() => {
+                    const created = addLayer('raster', undefined, {
+                      textData: {
+                        ...td,
+                        text: lang === 'ko' ? '새 텍스트' : 'New Text',
+                        x: td.x + 28,
+                        y: td.y + 28,
+                      },
+                    });
+                    useStudioStore.getState().setEditingTextLayer(created.id);
+                  }}
+                >
+                  <Plus size={10} />텍스트
+                </button>
+              </div>
+
+              <div className="text-preset-grid">
+                {TEXT_STYLE_PRESETS.map((p) => (
                   <button
-                    key={al}
-                    className={`seg-btn ${activeLayer.textData!.align === al ? 'active' : ''}`}
-                    style={{ flex: 1, padding: 0 }}
-                    onClick={() => updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, align: al } })}
+                    key={p.id}
+                    id={`text-preset-${p.id}`}
+                    className="text-preset-btn"
+                    onClick={() => applyTextStylePreset(p.id, false)}
                   >
-                    {al === 'left' ? '좌' : al === 'center' ? '중' : '우'}
+                    <span
+                      className="text-preset-sample"
+                      style={{
+                        fontFamily: p.style.fontFamily,
+                        fontWeight: p.style.fontWeight ?? 700,
+                        fontStyle: p.style.italic ? 'italic' : 'normal',
+                        background: p.style.bgColor || undefined,
+                        color: p.style.bgColor ? '#fff' : undefined,
+                        padding: p.style.bgColor ? '1px 5px' : undefined,
+                        borderRadius: p.style.bgColor ? 3 : undefined,
+                      }}
+                    >
+                      {lang === 'ko' ? p.sampleKo.replace('\n', ' ') : p.sampleEn}
+                    </span>
+                    <span className="text-preset-label">{lang === 'ko' ? p.nameKo : p.nameEn}</span>
                   </button>
                 ))}
               </div>
-            </div>
-            <div className="slider-row">
-              <div className="slider-row-head"><span>외곽선 두께</span><strong>{activeLayer.textData.outlineWidth}px</strong></div>
-              <input
-                type="range"
-                className="slider"
-                min={0}
-                max={12}
-                value={activeLayer.textData.outlineWidth}
-                onChange={(e) =>
-                  updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, outlineWidth: Number(e.target.value) } })
-                }
+
+              <textarea
+                className="input"
+                style={{ minHeight: 54, padding: 6, resize: 'vertical' }}
+                value={td.text}
+                onChange={(e) => patchText({ text: e.target.value })}
               />
+              <select
+                id="select-prop-text-font"
+                className="select"
+                value={td.fontFamily}
+                onChange={(e) => patchText({ fontFamily: e.target.value }, '글꼴 변경')}
+              >
+                {CANVAS_FONTS.map((f) => (
+                  <option key={f.id} value={f.stack}>{lang === 'ko' ? f.labelKo : f.labelEn}</option>
+                ))}
+                {!CANVAS_FONTS.some((f) => f.stack === td.fontFamily) && (
+                  <option value={td.fontFamily}>{td.fontFamily}</option>
+                )}
+              </select>
+              <input
+                type="text"
+                className="input"
+                placeholder={lang === 'ko' ? '시스템 글꼴 직접 입력 (예: NanumGothic)' : 'Custom font name'}
+                value={CANVAS_FONTS.some((f) => f.stack === td.fontFamily) ? '' : td.fontFamily}
+                onChange={(e) => {
+                  const v = e.target.value.trim();
+                  if (v) patchText({ fontFamily: v });
+                }}
+              />
+
+              <div className="prop-grid-3">
+                <label className="prop-field">
+                  <span>X</span>
+                  <NumberField value={Math.round(td.x)} min={-4000} max={12000} onChange={(v) => patchText({ x: v })} />
+                </label>
+                <label className="prop-field">
+                  <span>Y</span>
+                  <NumberField value={Math.round(td.y)} min={-4000} max={12000} onChange={(v) => patchText({ y: v })} />
+                </label>
+                <label className="prop-field">
+                  <span>{t(lang, 'angle')}</span>
+                  <NumberField value={Math.round(td.rotation || 0)} min={-180} max={180} suffix="°" onChange={(v) => patchText({ rotation: v })} />
+                </label>
+              </div>
+              <div className="prop-grid-3">
+                <label className="prop-field">
+                  <span>{t(lang, 'size')}</span>
+                  <NumberField id="input-text-size" value={td.fontSize} min={8} max={400} suffix="px" onChange={(v) => patchText({ fontSize: v })} />
+                </label>
+                <label className="prop-field">
+                  <span>색상</span>
+                  <input type="color" className="input" style={{ padding: 2 }} value={td.color?.startsWith('#') ? td.color : '#111317'} onChange={(e) => patchText({ color: e.target.value })} />
+                </label>
+                <label className="prop-field">
+                  <span>{t(lang, 'opacity')}</span>
+                  <NumberField value={Math.round((td.opacity ?? 1) * 100)} min={0} max={100} suffix="%" onChange={(v) => patchText({ opacity: v / 100 })} />
+                </label>
+              </div>
+
+              <div className="prop-grid-2">
+                <select className="select" value={td.fontWeight} onChange={(e) => patchText({ fontWeight: Number(e.target.value) })}>
+                  {[100, 200, 300, 400, 500, 600, 700, 800, 900].map((w) => (
+                    <option key={w} value={w}>{w}</option>
+                  ))}
+                </select>
+                <div className="segmented" style={{ width: '100%' }}>
+                  {(['left', 'center', 'right'] as const).map((al) => (
+                    <button key={al} className={`seg-btn ${td.align === al ? 'active' : ''}`} style={{ flex: 1, padding: 0 }} onClick={() => patchText({ align: al })}>
+                      {al === 'left' ? '좌' : al === 'center' ? '중' : '우'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="prop-grid-4">
+                <button className={`chip ${td.italic ? 'active' : ''}`} onClick={() => patchText({ italic: !td.italic })}>기울임</button>
+                <button className={`chip ${td.underline ? 'active' : ''}`} onClick={() => patchText({ underline: !td.underline })}>밑줄</button>
+                <button className={`chip ${td.strikethrough ? 'active' : ''}`} onClick={() => patchText({ strikethrough: !td.strikethrough })}>취소선</button>
+                <button className={`chip ${td.vertical ? 'active' : ''}`} onClick={() => patchText({ vertical: !td.vertical })}>세로</button>
+              </div>
+
+              <div className="slider-row">
+                <div className="slider-row-head">
+                  <span>자간</span>
+                  <NumberField id="input-text-spacing" value={td.letterSpacing} min={-20} max={80} suffix="px" compact width={50} onChange={(v) => patchText({ letterSpacing: v })} />
+                </div>
+                <input type="range" className="slider" min={-20} max={60} value={Math.min(60, td.letterSpacing)} onChange={(e) => patchText({ letterSpacing: Number(e.target.value) })} />
+              </div>
+
+              <div className="slider-row">
+                <div className="slider-row-head">
+                  <span>행간</span>
+                  <NumberField id="input-text-lineheight" value={td.lineHeight} min={0.7} max={3} step={0.05} precision={2} compact width={48} onChange={(v) => patchText({ lineHeight: v })} />
+                </div>
+                <input type="range" className="slider" min={0.7} max={3} step={0.05} value={td.lineHeight} onChange={(e) => patchText({ lineHeight: Number(e.target.value) })} />
+              </div>
+
+              <div className="slider-row">
+                <div className="slider-row-head">
+                  <span>외곽선</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <input type="color" style={{ width: 20, height: 18, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }} value={td.outlineColor?.startsWith('#') ? td.outlineColor : '#ffffff'} onChange={(e) => patchText({ outlineColor: e.target.value })} />
+                    <NumberField value={td.outlineWidth} min={0} max={24} suffix="px" compact width={48} onChange={(v) => patchText({ outlineWidth: v })} />
+                  </div>
+                </div>
+                <input type="range" className="slider" min={0} max={24} value={td.outlineWidth} onChange={(e) => patchText({ outlineWidth: Number(e.target.value) })} />
+              </div>
+
+              <div className="toggle-row">
+                <span>배경 박스</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {Boolean(td.bgColor) && (
+                    <input type="color" style={{ width: 20, height: 18, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }} value={td.bgColor?.startsWith('#') ? td.bgColor : '#1a1f29'} onChange={(e) => patchText({ bgColor: e.target.value })} />
+                  )}
+                  <input type="checkbox" checked={Boolean(td.bgColor)} onChange={(e) => patchText({ bgColor: e.target.checked ? '#1a1f29' : '', bgPadding: td.bgPadding ?? 12, bgRadius: td.bgRadius ?? 6 })} />
+                </div>
+              </div>
+              {Boolean(td.bgColor) && (
+                <div className="prop-grid-2">
+                  <label className="prop-field">
+                    <span>여백</span>
+                    <NumberField value={td.bgPadding ?? 12} min={0} max={60} suffix="px" onChange={(v) => patchText({ bgPadding: v })} />
+                  </label>
+                  <label className="prop-field">
+                    <span>둥글기</span>
+                    <NumberField value={td.bgRadius ?? 6} min={0} max={48} suffix="px" onChange={(v) => patchText({ bgRadius: v })} />
+                  </label>
+                </div>
+              )}
+
+              <div className="toggle-row">
+                <span>그림자</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {td.shadowEnabled && (
+                    <input type="color" style={{ width: 20, height: 18, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }} value={td.shadowColor?.startsWith('#') ? td.shadowColor : '#000000'} onChange={(e) => patchText({ shadowColor: e.target.value })} />
+                  )}
+                  <input type="checkbox" checked={Boolean(td.shadowEnabled)} onChange={(e) => patchText({ shadowEnabled: e.target.checked, shadowBlur: td.shadowBlur ?? 10, shadowOffsetY: td.shadowOffsetY ?? 4 })} />
+                </div>
+              </div>
+              {td.shadowEnabled && (
+                <div className="prop-grid-3">
+                  <label className="prop-field">
+                    <span>흐림</span>
+                    <NumberField value={td.shadowBlur ?? 10} min={0} max={60} suffix="px" onChange={(v) => patchText({ shadowBlur: v })} />
+                  </label>
+                  <label className="prop-field">
+                    <span>X</span>
+                    <NumberField value={td.shadowOffsetX ?? 0} min={-40} max={40} onChange={(v) => patchText({ shadowOffsetX: v })} />
+                  </label>
+                  <label className="prop-field">
+                    <span>Y</span>
+                    <NumberField value={td.shadowOffsetY ?? 4} min={-40} max={40} onChange={(v) => patchText({ shadowOffsetY: v })} />
+                  </label>
+                </div>
+              )}
             </div>
-            <button
-              className={`chip ${activeLayer.textData.vertical ? 'active' : ''}`}
-              onClick={() =>
-                updateLayer(activeLayer.id, { textData: { ...activeLayer.textData!, vertical: !activeLayer.textData!.vertical } })
-              }
-            >
-              {t(lang, 'verticalText')}
-            </button>
-          </div>
-        </>
-      )}
+          </>
+        );
+      })()}
 
       {/* Speech Bubble Properties */}
       {selectedBubble && activeLayer && (
@@ -484,15 +806,15 @@ export const PropertiesPanel: React.FC = () => {
             <div className="prop-grid-3">
               <label className="prop-field">
                 <span>W</span>
-                <input type="number" className="input mono" value={Math.round(selectedBubble.width)} onChange={(e) => updateSpeechBubble(activeLayer.id, selectedBubble.id, { width: Math.max(56, Number(e.target.value)) })} />
+                <NumberField value={Math.round(selectedBubble.width)} min={56} max={2000} onChange={(v) => updateSpeechBubble(activeLayer.id, selectedBubble.id, { width: v })} />
               </label>
               <label className="prop-field">
                 <span>H</span>
-                <input type="number" className="input mono" value={Math.round(selectedBubble.height)} onChange={(e) => updateSpeechBubble(activeLayer.id, selectedBubble.id, { height: Math.max(40, Number(e.target.value)) })} />
+                <NumberField value={Math.round(selectedBubble.height)} min={40} max={2000} onChange={(v) => updateSpeechBubble(activeLayer.id, selectedBubble.id, { height: v })} />
               </label>
               <label className="prop-field">
                 <span>글자</span>
-                <input type="number" className="input mono" value={Math.round(selectedBubble.fontSize)} onChange={(e) => updateSpeechBubble(activeLayer.id, selectedBubble.id, { fontSize: Math.max(10, Number(e.target.value)) })} />
+                <NumberField value={Math.round(selectedBubble.fontSize)} min={10} max={120} onChange={(v) => updateSpeechBubble(activeLayer.id, selectedBubble.id, { fontSize: v })} />
               </label>
             </div>
             <div className="prop-grid-2">
@@ -506,16 +828,10 @@ export const PropertiesPanel: React.FC = () => {
               </label>
             </div>
             <div className="prop-grid-2">
-              <button
-                className={`chip ${selectedBubble.vertical ? 'active' : ''}`}
-                onClick={() => updateSpeechBubble(activeLayer.id, selectedBubble.id, { vertical: !selectedBubble.vertical })}
-              >
+              <button className={`chip ${selectedBubble.vertical ? 'active' : ''}`} onClick={() => updateSpeechBubble(activeLayer.id, selectedBubble.id, { vertical: !selectedBubble.vertical })}>
                 {t(lang, 'verticalText')}
               </button>
-              <button
-                className={`chip ${selectedBubble.hasTail ? 'active' : ''}`}
-                onClick={() => updateSpeechBubble(activeLayer.id, selectedBubble.id, { hasTail: !selectedBubble.hasTail })}
-              >
+              <button className={`chip ${selectedBubble.hasTail ? 'active' : ''}`} onClick={() => updateSpeechBubble(activeLayer.id, selectedBubble.id, { hasTail: !selectedBubble.hasTail })}>
                 꼬리 표시
               </button>
             </div>
@@ -524,7 +840,7 @@ export const PropertiesPanel: React.FC = () => {
       )}
 
       {/* Speedline Properties */}
-      {activeLayer?.type === 'speedline' && activeLayer.speedlineData && (
+      {activeLayer?.speedlineData && (
         <>
           <div className="divider-h" />
           <div className="panel-section">
@@ -544,15 +860,24 @@ export const PropertiesPanel: React.FC = () => {
               </button>
             </div>
             <div className="slider-row">
-              <div className="slider-row-head"><span>{t(lang, 'density')}</span><strong>{activeLayer.speedlineData.density}</strong></div>
+              <div className="slider-row-head">
+                <span>{t(lang, 'density')}</span>
+                <NumberField value={activeLayer.speedlineData.density} min={20} max={220} compact width={46} onChange={(v) => updateLayer(activeLayer.id, { speedlineData: { ...activeLayer.speedlineData!, density: v } })} />
+              </div>
               <input type="range" className="slider" min={20} max={220} value={activeLayer.speedlineData.density} onChange={(e) => updateLayer(activeLayer.id, { speedlineData: { ...activeLayer.speedlineData!, density: Number(e.target.value) } })} />
             </div>
             <div className="slider-row">
-              <div className="slider-row-head"><span>{t(lang, 'innerRadius')}</span><strong>{Math.round(activeLayer.speedlineData.innerRadius)}</strong></div>
-              <input type="range" className="slider" min={40} max={600} value={activeLayer.speedlineData.innerRadius} onChange={(e) => updateLayer(activeLayer.id, { speedlineData: { ...activeLayer.speedlineData!, innerRadius: Number(e.target.value) } })} />
+              <div className="slider-row-head">
+                <span>{t(lang, 'innerRadius')}</span>
+                <NumberField value={Math.round(activeLayer.speedlineData.innerRadius)} min={20} max={1200} compact width={50} onChange={(v) => updateLayer(activeLayer.id, { speedlineData: { ...activeLayer.speedlineData!, innerRadius: v } })} />
+              </div>
+              <input type="range" className="slider" min={40} max={600} value={Math.min(600, activeLayer.speedlineData.innerRadius)} onChange={(e) => updateLayer(activeLayer.id, { speedlineData: { ...activeLayer.speedlineData!, innerRadius: Number(e.target.value) } })} />
             </div>
             <div className="slider-row">
-              <div className="slider-row-head"><span>{t(lang, 'angle')}</span><strong>{activeLayer.speedlineData.angle}°</strong></div>
+              <div className="slider-row-head">
+                <span>{t(lang, 'angle')}</span>
+                <NumberField value={activeLayer.speedlineData.angle} min={-180} max={180} suffix="°" compact width={50} onChange={(v) => updateLayer(activeLayer.id, { speedlineData: { ...activeLayer.speedlineData!, angle: v } })} />
+              </div>
               <input type="range" className="slider" min={-180} max={180} value={activeLayer.speedlineData.angle} onChange={(e) => updateLayer(activeLayer.id, { speedlineData: { ...activeLayer.speedlineData!, angle: Number(e.target.value) } })} />
             </div>
             <button
@@ -583,7 +908,7 @@ export const PropertiesPanel: React.FC = () => {
       </div>
 
       {/* Layer Effects */}
-      {activeLayer && activeLayer.type !== 'folder' && activeLayer.type !== 'adjustment' && (
+      {isDrawableLayer(activeLayer) && (
         <>
           <div className="divider-h" />
           <div className="panel-section">
@@ -616,20 +941,15 @@ export const PropertiesPanel: React.FC = () => {
                   <option value="cross">크로스 해칭 (Cross)</option>
                   <option value="noise">노이즈 (Grain)</option>
                 </select>
-                <div className="slider-row">
-                  <div className="slider-row-head"><span>선 수 (LPI)</span><strong>{activeLayer.effects.screentone.frequency}</strong></div>
-                  <input
-                    type="range"
-                    className="slider"
-                    min={10}
-                    max={72}
-                    value={activeLayer.effects.screentone.frequency}
-                    onChange={(e) =>
-                      updateLayer(activeLayer.id, {
-                        effects: { ...activeLayer.effects, screentone: { ...activeLayer.effects.screentone, frequency: Number(e.target.value) } },
-                      })
-                    }
-                  />
+                <div className="prop-grid-2">
+                  <label className="prop-field">
+                    <span>선 수 (LPI)</span>
+                    <NumberField value={activeLayer.effects.screentone.frequency} min={10} max={72} onChange={(v) => updateLayer(activeLayer.id, { effects: { ...activeLayer.effects, screentone: { ...activeLayer.effects.screentone, frequency: v } } })} />
+                  </label>
+                  <label className="prop-field">
+                    <span>각도</span>
+                    <NumberField value={activeLayer.effects.screentone.angle} min={0} max={180} suffix="°" onChange={(v) => updateLayer(activeLayer.id, { effects: { ...activeLayer.effects, screentone: { ...activeLayer.effects.screentone, angle: v } } })} />
+                  </label>
                 </div>
               </>
             )}
@@ -646,6 +966,19 @@ export const PropertiesPanel: React.FC = () => {
                 }
               />
             </div>
+            {activeLayer.effects.border.enabled && (
+              <div className="prop-grid-2">
+                <label className="prop-field">
+                  <span>두께</span>
+                  <NumberField value={activeLayer.effects.border.width} min={1} max={32} suffix="px" onChange={(v) => updateLayer(activeLayer.id, { effects: { ...activeLayer.effects, border: { ...activeLayer.effects.border, width: v } } })} />
+                </label>
+                <label className="prop-field">
+                  <span>색상</span>
+                  <input type="color" className="input" style={{ padding: 2 }} value={activeLayer.effects.border.color} onChange={(e) => updateLayer(activeLayer.id, { effects: { ...activeLayer.effects, border: { ...activeLayer.effects.border, color: e.target.value } } })} />
+                </label>
+              </div>
+            )}
+
             <div className="toggle-row">
               <span>{t(lang, 'dropShadow')}</span>
               <input
@@ -658,6 +991,23 @@ export const PropertiesPanel: React.FC = () => {
                 }
               />
             </div>
+            {activeLayer.effects.dropShadow.enabled && (
+              <div className="prop-grid-3">
+                <label className="prop-field">
+                  <span>흐림</span>
+                  <NumberField value={activeLayer.effects.dropShadow.blur} min={0} max={60} onChange={(v) => updateLayer(activeLayer.id, { effects: { ...activeLayer.effects, dropShadow: { ...activeLayer.effects.dropShadow, blur: v } } })} />
+                </label>
+                <label className="prop-field">
+                  <span>X</span>
+                  <NumberField value={activeLayer.effects.dropShadow.offsetX} min={-40} max={40} onChange={(v) => updateLayer(activeLayer.id, { effects: { ...activeLayer.effects, dropShadow: { ...activeLayer.effects.dropShadow, offsetX: v } } })} />
+                </label>
+                <label className="prop-field">
+                  <span>Y</span>
+                  <NumberField value={activeLayer.effects.dropShadow.offsetY} min={-40} max={40} onChange={(v) => updateLayer(activeLayer.id, { effects: { ...activeLayer.effects, dropShadow: { ...activeLayer.effects.dropShadow, offsetY: v } } })} />
+                </label>
+              </div>
+            )}
+
             <div className="toggle-row">
               <span>{t(lang, 'outerGlow')}</span>
               <input
@@ -670,6 +1020,18 @@ export const PropertiesPanel: React.FC = () => {
                 }
               />
             </div>
+            {activeLayer.effects.outerGlow.enabled && (
+              <div className="prop-grid-2">
+                <label className="prop-field">
+                  <span>흐림</span>
+                  <NumberField value={activeLayer.effects.outerGlow.blur} min={0} max={60} suffix="px" onChange={(v) => updateLayer(activeLayer.id, { effects: { ...activeLayer.effects, outerGlow: { ...activeLayer.effects.outerGlow, blur: v } } })} />
+                </label>
+                <label className="prop-field">
+                  <span>색상</span>
+                  <input type="color" className="input" style={{ padding: 2 }} value={activeLayer.effects.outerGlow.color} onChange={(e) => updateLayer(activeLayer.id, { effects: { ...activeLayer.effects, outerGlow: { ...activeLayer.effects.outerGlow, color: e.target.value } } })} />
+                </label>
+              </div>
+            )}
           </div>
         </>
       )}
@@ -692,7 +1054,10 @@ export const PropertiesPanel: React.FC = () => {
         </select>
         {(doc.rulers.symmetry.mode === 'radial' || doc.rulers.symmetry.mode === 'kaleidoscope') && (
           <div className="slider-row">
-            <div className="slider-row-head"><span>분할 수</span><strong>{doc.rulers.symmetry.slices}</strong></div>
+            <div className="slider-row-head">
+              <span>분할 수</span>
+              <NumberField value={doc.rulers.symmetry.slices} min={2} max={16} compact width={44} onChange={(v) => updateRulers((r) => ({ ...r, symmetry: { ...r.symmetry, slices: v } }))} />
+            </div>
             <input type="range" className="slider" min={2} max={16} value={doc.rulers.symmetry.slices} onChange={(e) => updateRulers((r) => ({ ...r, symmetry: { ...r.symmetry, slices: Number(e.target.value) } }))} />
           </div>
         )}
