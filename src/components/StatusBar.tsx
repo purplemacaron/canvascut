@@ -15,9 +15,11 @@ export const StatusBar: React.FC = () => {
   const activeLayerId = useStudioStore((s) => s.activeLayerId);
   const viewport = useStudioStore((s) => s.viewport);
   const lang = useStudioStore((s) => s.lang);
+  const saveStatus = useStudioStore((s) => s.saveStatus);
   const requestFitView = useStudioStore((s) => s.requestFitView);
   const setViewport = useStudioStore((s) => s.setViewport);
   const setActiveModal = useStudioStore((s) => s.setActiveModal);
+  const persistNow = useStudioStore((s) => s.persistNow);
 
   const coordRef = useRef<HTMLSpanElement>(null);
 
@@ -33,6 +35,12 @@ export const StatusBar: React.FC = () => {
   }, []);
 
   const activeLayer = doc.layers.find((l) => l.id === activeLayerId);
+  const saveLabel =
+    saveStatus === 'saving'
+      ? t(lang, 'saving')
+      : saveStatus === 'dirty'
+        ? `${t(lang, 'unsaved')}*`
+        : t(lang, 'saved');
 
   return (
     <footer className="statusbar" id="studio-statusbar">
@@ -50,6 +58,15 @@ export const StatusBar: React.FC = () => {
         {activeLayer && (
           <span className="statusbar-item text">{activeLayer.name}</span>
         )}
+        <button
+          id="btn-save-status"
+          className="statusbar-item statusbar-btn text"
+          onClick={() => void persistNow(true)}
+          title={lang === 'ko' ? '클릭하여 로컬 저장' : 'Click to save locally'}
+          style={saveStatus === 'dirty' ? { color: 'var(--accent)' } : undefined}
+        >
+          {saveLabel}
+        </button>
       </div>
       <div className="statusbar-group">
         {doc.cmykProof && <span className="statusbar-item">CMYK</span>}

@@ -176,8 +176,249 @@ export class SelectionEngine {
       d[i + 3] = a;
     }
     ctx.putImageData(img, 0, 0);
-    this.bounds = { x: 0, y: 0, width: this.width, height: this.height };
-    this.outlinePath = null;
+    this.rebuildOutlinePath();
+  }
+
+  /**
+   * Builds a crisp marching-ants boundary Path2D and tight bounding box from maskCanvas alpha.
+   */
+  private rebuildOutlinePath(): void {
+    const ctx = this.maskCanvas.getContext('2d');
+    if (!ctx) return;
+    const w = this.width;
+    const h = this.height;
+    const d = ctx.getImageData(0, 0, w, h).data;
+    let minX = w;
+    let maxX = -1;
+    let minY = h;
+    let maxY = -1;
+    const p = new Path2D();
+
+    for (let y = 0; y < h; y++) {
+      const rowOffset = y * w;
+      for (let x = 0; x < w; x++) {
+        const a = d[(rowOffset + x) * 4 + 3];
+        if (a < 128) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+
+        // Horizontal top/bottom edges
+        if (y === 0 || d[((rowOffset - w) + x) * 4 + 3] < 128) {
+          p.moveTo(x, y);
+          p.lineTo(x + 1, y);
+        }
+        if (y === h - 1 || d[((rowOffset + w) + x) * 4 + 3] < 128) {
+          p.moveTo(x, y + 1);
+          p.lineTo(x + 1, y + 1);
+        }
+        // Vertical left/right edges
+        if (x === 0 || d[(rowOffset + x - 1) * 4 + 3] < 128) {
+          p.moveTo(x, y);
+          p.lineTo(x, y + 1);
+        }
+        if (x === w - 1 || d[(rowOffset + x + 1) * 4 + 3] < 128) {
+          p.moveTo(x + 1, y);
+          p.lineTo(x + 1, y + 1);
+        }
+      }
+    }
+
+    if (maxX < minX || maxY < minY) {
+      this.clear();
+      return;
+    }
+    this.active = true;
+    this.bounds = { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+    this.outlinePath = p;
+  }
+
+  /**
+   * Expands (deltaPx > 0) or shrinks (deltaPx < 0) the current selection mask using bbox separable dilation.
+   */
+  expandOrShrink(deltaPx: number): boolean {
+    if (!this.active || !this.bounds || deltaPx === 0) return false;
+    const ctx = this.maskCanvas.getContext('2d');
+    if (!ctx) return false;
+    const w = this.width;
+    const h = this.height;
+    const img = ctx.getImageData(0, 0, w, h);
+    const d = img.data;
+    const totalPx = w * h;
+    const radius = Math.min(20, Math.max(1, Math.round(Math.abs(deltaPx))));
+
+    const x0 = Math.max(0, Math.floor(this.bounds.x));
+    const y0 = Math.max(0, Math.floor(this.bounds.y));
+    const x1 = Math.min(w - 1, Math.ceil(this.bounds.x + this.bounds.width));
+    const y1 = Math.min(h - 1, Math.ceil(this.bounds.y + this.bounds.height));
+
+    const bin = new Uint8Array(totalPx);
+    if (deltaPx > 0) {
+      for (let y = y0; y <= y1; y++) {
+        const row = y * w;
+        for (let x = x0; x <= x1; x++) {
+          if (d[(row + x) * 4 + 3] >= 128) bin[row + x] = 1;
+        }
+      }
+      const expanded = this.dilateBinaryRegion(bin, w, h, radius, x0, y0, x1, y1);
+      const ex0 = Math.max(0, x0 - radius);
+      const ey0 = Math.max(0, y0 - radius);
+      const ex1 = Math.min(w - 1, x1 + radius);
+      const ey1 = Math.min(h - 1, y1 + radius);
+      for (let y = ey0; y <= ey1; y++) {
+        const row = y * w;
+        for (let x = ex0; x <= ex1; x++) {
+          const idx = (row + x) * 4;
+          d[idx] = 255;
+          d[idx + 1] = 255;
+          d[idx + 2] = 255;
+          d[idx + 3] = expanded[row + x] ? 255 : 0;
+        }
+      }
+    } else {
+      // Erosion = complement of dilation of complement inside padded bbox
+      const px0 = Math.max(0, x0 - radius);
+      const py0 = Math.max(0, y0 - radius);
+      const px1 = Math.min(w - 1, x1 + radius);
+      const py1 = Math.min(h - 1, y1 + radius);
+      for (let y = py0; y <= py1; y++) {
+        const row = y * w;
+        for (let x = px0; x <= px1; x++) {
+          bin[row + x] = d[(row + x) * 4 + 3] >= 128 ? 0 : 1;
+        }
+      }
+      const dilatedBg = this.dilateBinaryRegion(bin, w, h, radius, px0, py0, px1, py1);
+      let remaining = 0;
+      for (let y = y0; y <= y1; y++) {
+        const row = y * w;
+        for (let x = x0; x <= x1; x++) {
+          const idx = (row + x) * 4;
+          const keep = dilatedBg[row + x] === 0;
+          d[idx] = 255;
+          d[idx + 1] = 255;
+          d[idx + 2] = 255;
+          d[idx + 3] = keep ? 255 : 0;
+          if (keep) remaining++;
+        }
+      }
+      if (remaining === 0) {
+        this.clear();
+        return true;
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+    this.rebuildOutlinePath();
+    return true;
+  }
+
+  /**
+   * Zero-allocation scanline flood fill returning filled mask, count, and tight bounding box.
+   */
+  private scanlineFill(
+    w: number,
+    h: number,
+    sx: number,
+    sy: number,
+    sdata: Uint8ClampedArray,
+    tr: number,
+    tg: number,
+    tb: number,
+    ta: number,
+    tolSq: number,
+    barrier: Uint8Array | null
+  ): { filled: Uint8Array; count: number; minX: number; minY: number; maxX: number; maxY: number } {
+    const totalPx = w * h;
+    const filled = new Uint8Array(totalPx);
+    const stackX = new Int32Array(Math.max(4096, Math.min(totalPx, w * 32)));
+    const stackY = new Int32Array(stackX.length);
+    let sp = 0;
+    const push = (x: number, y: number) => {
+      if (sp >= stackX.length) return;
+      stackX[sp] = x;
+      stackY[sp] = y;
+      sp++;
+    };
+
+    const matches = (pos: number): boolean => {
+      if (barrier) return barrier[pos] === 0;
+      const ni = pos * 4;
+      const dr = sdata[ni] - tr;
+      const dg = sdata[ni + 1] - tg;
+      const db = sdata[ni + 2] - tb;
+      const da = sdata[ni + 3] - ta;
+      return dr * dr + dg * dg + db * db + da * da <= tolSq;
+    };
+
+    const startPos = sy * w + sx;
+    if (!matches(startPos)) {
+      return { filled, count: 0, minX: sx, minY: sy, maxX: sx, maxY: sy };
+    }
+
+    push(sx, sy);
+    let count = 0;
+    let minX = sx;
+    let maxX = sx;
+    let minY = sy;
+    let maxY = sy;
+
+    while (sp > 0) {
+      sp--;
+      const seedX = stackX[sp];
+      const y = stackY[sp];
+      const row = y * w;
+      if (filled[row + seedX]) continue;
+
+      let lx = seedX;
+      while (lx > 0 && !filled[row + lx - 1] && matches(row + lx - 1)) {
+        lx--;
+      }
+      let rx = seedX;
+      while (rx < w - 1 && !filled[row + rx + 1] && matches(row + rx + 1)) {
+        rx++;
+      }
+
+      if (lx < minX) minX = lx;
+      if (rx > maxX) maxX = rx;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+
+      for (let x = lx; x <= rx; x++) {
+        filled[row + x] = 1;
+        count++;
+      }
+
+      // Push contiguous matching runs on y-1 and y+1
+      if (y > 0) {
+        const upRow = row - w;
+        let inRun = false;
+        for (let x = lx; x <= rx; x++) {
+          const ok = !filled[upRow + x] && matches(upRow + x);
+          if (ok && !inRun) {
+            push(x, y - 1);
+            inRun = true;
+          } else if (!ok) {
+            inRun = false;
+          }
+        }
+      }
+      if (y < h - 1) {
+        const dnRow = row + w;
+        let inRun = false;
+        for (let x = lx; x <= rx; x++) {
+          const ok = !filled[dnRow + x] && matches(dnRow + x);
+          if (ok && !inRun) {
+            push(x, y + 1);
+            inRun = true;
+          } else if (!ok) {
+            inRun = false;
+          }
+        }
+      }
+    }
+
+    return { filled, count, minX, minY, maxX, maxY };
   }
 
   magicWandSelect(
@@ -188,69 +429,48 @@ export class SelectionEngine {
     antiAlias = true,
     feather = 0
   ): void {
-    const sx = clamp(Math.floor(startX), 0, sampleCanvas.width - 1);
-    const sy = clamp(Math.floor(startY), 0, sampleCanvas.height - 1);
+    const w = sampleCanvas.width;
+    const h = sampleCanvas.height;
+    const sx = clamp(Math.floor(startX), 0, w - 1);
+    const sy = clamp(Math.floor(startY), 0, h - 1);
     const sctx = sampleCanvas.getContext('2d');
     const mctx = this.maskCanvas.getContext('2d');
     if (!sctx || !mctx) return;
 
-    const w = sampleCanvas.width;
-    const h = sampleCanvas.height;
     const src = sctx.getImageData(0, 0, w, h).data;
-    const mask = mctx.createImageData(w, h);
-    const md = mask.data;
-    const visited = new Uint8Array(w * h);
-
     const si = (sy * w + sx) * 4;
-    const tr = src[si];
-    const tg = src[si + 1];
-    const tb = src[si + 2];
-    const ta = src[si + 3];
     const tolSq = tolerance * tolerance * 4;
 
-    const queue = new Int32Array(w * h);
-    let head = 0;
-    let tail = 0;
-    queue[tail++] = sy * w + sx;
-    visited[sy * w + sx] = 1;
+    const { filled, count, minX, minY, maxX, maxY } = this.scanlineFill(
+      w,
+      h,
+      sx,
+      sy,
+      src,
+      src[si],
+      src[si + 1],
+      src[si + 2],
+      src[si + 3],
+      tolSq,
+      null
+    );
 
-    let minX = sx;
-    let maxX = sx;
-    let minY = sy;
-    let maxY = sy;
+    if (count === 0) {
+      this.clear();
+      return;
+    }
 
-    while (head < tail) {
-      const pos = queue[head++];
-      const x = pos % w;
-      const y = (pos / w) | 0;
-      const idx = pos * 4;
-      md[idx] = 255;
-      md[idx + 1] = 255;
-      md[idx + 2] = 255;
-      md[idx + 3] = 255;
-
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-
-      const neighbors = [
-        x > 0 ? pos - 1 : -1,
-        x < w - 1 ? pos + 1 : -1,
-        y > 0 ? pos - w : -1,
-        y < h - 1 ? pos + w : -1,
-      ];
-      for (const n of neighbors) {
-        if (n < 0 || visited[n]) continue;
-        const ni = n * 4;
-        const dr = src[ni] - tr;
-        const dg = src[ni + 1] - tg;
-        const db = src[ni + 2] - tb;
-        const da = src[ni + 3] - ta;
-        if (dr * dr + dg * dg + db * db + da * da <= tolSq) {
-          visited[n] = 1;
-          queue[tail++] = n;
-        }
+    const mask = mctx.createImageData(w, h);
+    const md = mask.data;
+    for (let y = minY; y <= maxY; y++) {
+      const row = y * w;
+      for (let x = minX; x <= maxX; x++) {
+        if (!filled[row + x]) continue;
+        const idx = (row + x) * 4;
+        md[idx] = 255;
+        md[idx + 1] = 255;
+        md[idx + 2] = 255;
+        md[idx + 3] = 255;
       }
     }
 
@@ -258,46 +478,64 @@ export class SelectionEngine {
     if (antiAlias || feather > 0) {
       this.finalizeMask(antiAlias, feather > 0 ? feather : 0.6);
     }
-    this.active = tail > 0;
-    this.bounds = { x: minX, y: minY, width: Math.max(1, maxX - minX + 1), height: Math.max(1, maxY - minY + 1) };
-    const p = new Path2D();
-    p.rect(minX, minY, this.bounds.width, this.bounds.height);
-    this.outlinePath = p;
+    this.rebuildOutlinePath();
   }
 
   /**
-   * Fast O(W*H) separable 1D binary dilation (horizontal then vertical) independent of radius.
+   * Fast O(region) separable 1D binary dilation restricted to a padded bounding box.
    */
-  private dilateBinarySeparable(src: Uint8Array, w: number, h: number, radius: number): Uint8Array {
-    const horiz = new Uint8Array(w * h);
+  private dilateBinaryRegion(
+    src: Uint8Array,
+    w: number,
+    h: number,
+    radius: number,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number
+  ): Uint8Array {
     const out = new Uint8Array(w * h);
+    if (radius <= 0) {
+      out.set(src);
+      return out;
+    }
+    const rx0 = Math.max(0, x0 - radius);
+    const ry0 = Math.max(0, y0 - radius);
+    const rx1 = Math.min(w - 1, x1 + radius);
+    const ry1 = Math.min(h - 1, y1 + radius);
+    const bw = rx1 - rx0 + 1;
+    const bh = ry1 - ry0 + 1;
+    const horiz = new Uint8Array(bw * bh);
 
-    // Horizontal sliding sum
-    for (let y = 0; y < h; y++) {
-      const row = y * w;
+    // Horizontal sliding sum across [rx0..rx1] for rows [ry0..ry1]
+    for (let y = ry0; y <= ry1; y++) {
+      const sRow = y * w;
+      const hRow = (y - ry0) * bw;
       let count = 0;
-      const initEnd = Math.min(w - 1, radius);
-      for (let x = 0; x <= initEnd; x++) count += src[row + x];
-      for (let x = 0; x < w; x++) {
-        if (count > 0) horiz[row + x] = 1;
+      const initStart = Math.max(0, rx0 - radius);
+      const initEnd = Math.min(w - 1, rx0 + radius);
+      for (let x = initStart; x <= initEnd; x++) count += src[sRow + x];
+      for (let x = rx0; x <= rx1; x++) {
+        if (count > 0) horiz[hRow + (x - rx0)] = 1;
         const rem = x - radius;
         const add = x + radius + 1;
-        if (rem >= 0) count -= src[row + rem];
-        if (add < w) count += src[row + add];
+        if (rem >= 0) count -= src[sRow + rem];
+        if (add < w) count += src[sRow + add];
       }
     }
 
-    // Vertical sliding sum
-    for (let x = 0; x < w; x++) {
+    // Vertical sliding sum across [rx0..rx1] for rows [ry0..ry1]
+    for (let x = rx0; x <= rx1; x++) {
+      const hx = x - rx0;
       let count = 0;
-      const initEnd = Math.min(h - 1, radius);
-      for (let y = 0; y <= initEnd; y++) count += horiz[y * w + x];
-      for (let y = 0; y < h; y++) {
-        if (count > 0) out[y * w + x] = 1;
-        const rem = y - radius;
-        const add = y + radius + 1;
-        if (rem >= 0) count -= horiz[rem * w + x];
-        if (add < h) count += horiz[add * w + x];
+      const initEnd = Math.min(bh - 1, radius);
+      for (let hy = 0; hy <= initEnd; hy++) count += horiz[hy * bw + hx];
+      for (let hy = 0; hy < bh; hy++) {
+        if (count > 0) out[(ry0 + hy) * w + x] = 1;
+        const rem = hy - radius;
+        const add = hy + radius + 1;
+        if (rem >= 0) count -= horiz[rem * bw + hx];
+        if (add < bh) count += horiz[add * bw + hx];
       }
     }
 
@@ -305,8 +543,8 @@ export class SelectionEngine {
   }
 
   /**
-   * Clip Studio-style Paint Bucket with Reference All Layers, O(W*H) Gap Closing,
-   * area expansion, and perimeter anti-aliasing.
+   * Clip Studio-style Paint Bucket with Reference Layer support, fast scanline fill,
+   * bbox separable Gap Closing, area expansion, and fixed transparent-fill AA.
    */
   floodFill(
     targetCanvas: HTMLCanvasElement,
@@ -346,93 +584,63 @@ export class SelectionEngine {
 
     if (gapR > 0) {
       wall = new Uint8Array(totalPx);
-      for (let i = 0; i < totalPx; i++) {
-        const ni = i * 4;
-        const dr = sdata[ni] - tr;
-        const dg = sdata[ni + 1] - tg;
-        const db = sdata[ni + 2] - tb;
-        const da = sdata[ni + 3] - ta;
-        if (dr * dr + dg * dg + db * db + da * da > tolSq) {
-          wall[i] = 1;
-        }
-      }
-      const dilated = this.dilateBinarySeparable(wall, w, h, gapR);
-      // Fallback to raw wall only if user clicked right on a closed-off boundary pixel
-      barrier = dilated[sy * w + sx] === 1 ? wall : dilated;
-    }
-
-    const filled = new Uint8Array(totalPx);
-    const queue = new Int32Array(totalPx);
-    let head = 0;
-    let tail = 0;
-    queue[tail++] = sy * w + sx;
-    filled[sy * w + sx] = 1;
-
-    let minX = sx;
-    let maxX = sx;
-    let minY = sy;
-    let maxY = sy;
-
-    while (head < tail) {
-      const pos = queue[head++];
-      const x = pos % w;
-      const y = (pos / w) | 0;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-
-      const neighbors = [
-        x > 0 ? pos - 1 : -1,
-        x < w - 1 ? pos + 1 : -1,
-        y > 0 ? pos - w : -1,
-        y < h - 1 ? pos + w : -1,
-      ];
-      for (const n of neighbors) {
-        if (n < 0 || filled[n]) continue;
-        if (barrier) {
-          if (barrier[n] === 0) {
-            filled[n] = 1;
-            queue[tail++] = n;
-          }
-        } else {
-          const ni = n * 4;
+      let wMinX = w;
+      let wMaxX = -1;
+      let wMinY = h;
+      let wMaxY = -1;
+      for (let y = 0; y < h; y++) {
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+          const i = row + x;
+          const ni = i * 4;
           const dr = sdata[ni] - tr;
           const dg = sdata[ni + 1] - tg;
           const db = sdata[ni + 2] - tb;
           const da = sdata[ni + 3] - ta;
-          if (dr * dr + dg * dg + db * db + da * da <= tolSq) {
-            filled[n] = 1;
-            queue[tail++] = n;
+          if (dr * dr + dg * dg + db * db + da * da > tolSq) {
+            wall[i] = 1;
+            if (x < wMinX) wMinX = x;
+            if (x > wMaxX) wMaxX = x;
+            if (y < wMinY) wMinY = y;
+            if (y > wMaxY) wMaxY = y;
           }
         }
       }
+      if (wMaxX >= wMinX) {
+        const dilated = this.dilateBinaryRegion(wall, w, h, gapR, wMinX, wMinY, wMaxX, wMaxY);
+        // Fallback to raw wall only if user clicked right on a closed-off boundary pixel
+        barrier = dilated[sy * w + sx] === 1 ? wall : dilated;
+      } else {
+        barrier = wall;
+      }
     }
 
-    if (tail === 0) return false;
+    const res = this.scanlineFill(w, h, sx, sy, sdata, tr, tg, tb, ta, tolSq, barrier);
+    if (res.count === 0) return false;
+    let { minX, minY, maxX, maxY } = res;
+    let mask: Uint8Array = res.filled;
 
-    // Expand filled region back into open pixels after gap closing
-    let mask: Uint8Array = filled;
+    // Expand filled region back into open pixels after gap closing (bbox-only!)
     if (gapR > 0 && wall && barrier !== wall) {
-      const back = this.dilateBinarySeparable(filled, w, h, gapR);
-      for (let i = 0; i < totalPx; i++) {
-        if (back[i] && wall[i] === 0) {
-          back[i] = 1;
-        } else {
-          back[i] = filled[i];
-        }
-      }
-      mask = back;
+      const back = this.dilateBinaryRegion(res.filled, w, h, gapR, minX, minY, maxX, maxY);
       minX = Math.max(0, minX - gapR);
       minY = Math.max(0, minY - gapR);
       maxX = Math.min(w - 1, maxX + gapR);
       maxY = Math.min(h - 1, maxY + gapR);
+      for (let y = minY; y <= maxY; y++) {
+        const row = y * w;
+        for (let x = minX; x <= maxX; x++) {
+          const i = row + x;
+          back[i] = (back[i] && wall[i] === 0) || res.filled[i] ? 1 : 0;
+        }
+      }
+      mask = back;
     }
 
-    // Optional halo expansion using fast separable dilation
+    // Optional halo expansion using fast bbox separable dilation
     if (expandPx > 0) {
       const exp = Math.min(4, Math.round(expandPx));
-      mask = this.dilateBinarySeparable(mask, w, h, exp);
+      mask = this.dilateBinaryRegion(mask, w, h, exp, minX, minY, maxX, maxY);
       minX = Math.max(0, minX - exp);
       minY = Math.max(0, minY - exp);
       maxX = Math.min(w - 1, maxX + exp);
@@ -454,7 +662,7 @@ export class SelectionEngine {
         const idx = i * 4;
         if (selData && selData[idx + 3] < 12) continue;
 
-        let localAlpha = fAlpha;
+        let coverage = 1;
         if (antiAlias) {
           const isEdge =
             (x > 0 && !mask[i - 1]) ||
@@ -473,21 +681,21 @@ export class SelectionEngine {
                 hit += mask[nr + nx];
               }
             }
-            const coverage = hit / 9;
-            localAlpha = fAlpha * (0.25 + 0.75 * coverage);
+            coverage = 0.25 + 0.75 * (hit / 9);
           }
         }
 
         if (selData) {
-          localAlpha *= selData[idx + 3] / 255;
+          coverage *= selData[idx + 3] / 255;
         }
 
         if (fa === 0) {
-          // Transparent fill erases alpha cleanly
-          td[idx + 3] = Math.round(td[idx + 3] * (1 - (antiAlias ? localAlpha : 1)));
+          // Transparent fill erases alpha cleanly using coverage (independent of fAlpha === 0)
+          td[idx + 3] = Math.round(td[idx + 3] * (1 - coverage));
           continue;
         }
 
+        const localAlpha = fAlpha * coverage;
         const da = td[idx + 3] / 255;
         const outA = localAlpha + da * (1 - localAlpha);
         if (outA <= 0) continue;

@@ -32,6 +32,7 @@ export type GradientKind = 'linear' | 'radial';
 export type GradientColorMode = 'fg-bg' | 'fg-transparent';
 export type CanvasSmoothingMode = 'auto' | 'smooth' | 'crisp';
 export type MobileSheetId = null | 'tools' | 'color' | 'brush' | 'layers' | 'properties' | 'navigator' | 'menu';
+export type FillSampleMode = 'all' | 'reference' | 'current';
 
 export interface BrushSettings {
   size: number; // px (1..400)

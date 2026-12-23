@@ -14,7 +14,7 @@ import { BrushEngine } from '../engine/BrushEngine';
 import { BufferManager } from '../engine/BufferManager';
 import { createComicLayoutPreset, splitComicPanel } from '../engine/ComicEngine';
 import { Compositor } from '../engine/Compositor';
-import { HistoryManager, TimelapseRecorder } from '../engine/HistoryManager';
+import { cloneBufferMap, HistoryManager, TimelapseRecorder } from '../engine/HistoryManager';
 import { LiquifyEngine } from '../engine/LiquifyEngine';
 import { hexToRgb } from '../engine/math';
 import { SelectionEngine } from '../engine/SelectionEngine';
@@ -49,6 +49,7 @@ import type {
   ActiveModal,
   BrushSettings,
   CanvasSmoothingMode,
+  FillSampleMode,
   GradientColorMode,
   GradientKind,
   Lang,
@@ -82,6 +83,7 @@ export const engine = {
   history: new HistoryManager(),
   timelapse: new TimelapseRecorder(),
   clipboard: null as StudioClipboard | null,
+  clipboardPreferExternal: false,
 };
 engine.compositor = new Compositor(engine.buffers);
 
@@ -137,6 +139,7 @@ export interface StudioState {
   fillTolerance: number;
   fillExpand: number;
   fillSampleAll: boolean;
+  fillSampleMode: FillSampleMode;
   fillAntiAlias: boolean;
   fillCloseGap: number;
   selectionAntiAlias: boolean;
@@ -154,6 +157,7 @@ export interface StudioState {
   transparentColor: boolean;
   palettes: PaletteCollection[];
   activePaletteId: string;
+  recentColors: string[];
 
   // Vector / Bubble / Comic Panel Selection
   selectedObjectIds: string[];
@@ -213,7 +217,7 @@ export interface StudioState {
   setLiquifyStrength: (s: number) => void;
   setShapeKind: (kind: ShapeCreationKind) => void;
   setBubbleStyle: (style: BubbleStyle) => void;
-  setFillOptions: (patch: Partial<{ fillTolerance: number; fillExpand: number; fillSampleAll: boolean; fillAntiAlias: boolean; fillCloseGap: number }>) => void;
+  setFillOptions: (patch: Partial<{ fillTolerance: number; fillExpand: number; fillSampleAll: boolean; fillSampleMode: FillSampleMode; fillAntiAlias: boolean; fillCloseGap: number }>) => void;
   setSelectionOptions: (patch: Partial<{ selectionAntiAlias: boolean; selectionFeather: number }>) => void;
   setGradientOptions: (patch: Partial<{ gradientKind: GradientKind; gradientColorMode: GradientColorMode }>) => void;
   setStraightLineBrush: (v: boolean) => void;
@@ -229,7 +233,9 @@ export interface StudioState {
   swapColors: () => void;
   toggleTransparentColor: () => void;
   addSwatchToPalette: (hex: string) => void;
+  recordRecentColor: (hex: string) => void;
   setActivePaletteId: (id: string) => void;
+  expandSelection: (deltaPx: number) => void;
 
   setViewport: (patch: Partial<ViewportState>) => void;
   requestFitView: () => void;
@@ -332,7 +338,7 @@ export interface StudioState {
   loadSerializedProject: (payload: SerializedCanvasCutFile) => Promise<void>;
   loadProjectById: (id: string) => Promise<void>;
   replaceDocument: (doc: CanvasCutDocument) => void;
-  persistNow: () => Promise<void>;
+  persistNow: (notify?: boolean) => Promise<void>;
 }
 
 const initialDoc = createBlankDocument('무제 일러스트', 1600, 1200, 300, '#ffffff');
@@ -364,6 +370,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   fillTolerance: 28,
   fillExpand: 1,
   fillSampleAll: true,
+  fillSampleMode: 'all',
   fillAntiAlias: true,
   fillCloseGap: 0,
   selectionAntiAlias: true,
@@ -380,6 +387,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   transparentColor: false,
   palettes: DEFAULT_PALETTES,
   activePaletteId: DEFAULT_PALETTES[0].id,
+  recentColors: ['#1a1f29', '#ffffff', '#2f80ed', '#d94848', '#e5a93b', '#3a9b6e', '#6c5ce7', '#8b5e3c'],
 
   selectedObjectIds: [],
   selectedBubbleId: null,
@@ -529,7 +537,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setLiquifyStrength: (liquifyStrength) => set({ liquifyStrength }),
   setShapeKind: (shapeKind) => set({ shapeKind }),
   setBubbleStyle: (bubbleStyle) => set({ bubbleStyle }),
-  setFillOptions: (patch) => set(patch),
+  setFillOptions: (patch) =>
+    set((s) => {
+      const nextMode =
+        patch.fillSampleMode ??
+        (patch.fillSampleAll !== undefined ? (patch.fillSampleAll ? 'all' : 'current') : s.fillSampleMode);
+      return {
+        ...patch,
+        fillSampleMode: nextMode,
+        fillSampleAll: nextMode === 'all',
+      };
+    }),
   setSelectionOptions: (patch) => set(patch),
   setGradientOptions: (patch) => set(patch),
   setStraightLineBrush: (straightLineBrush) => set({ straightLineBrush }),
@@ -553,7 +571,35 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           : p
       ),
     })),
+  recordRecentColor: (hex) => {
+    const norm = hex.trim().toLowerCase();
+    if (!/^#[0-9a-f]{6}$/.test(norm)) return;
+    set((s) => {
+      const next = [norm, ...s.recentColors.filter((c) => c.toLowerCase() !== norm)].slice(0, 16);
+      return { recentColors: next };
+    });
+  },
   setActivePaletteId: (activePaletteId) => set({ activePaletteId }),
+  expandSelection: (deltaPx) => {
+    const { lang, showToast } = get();
+    if (!engine.selection.active) {
+      showToast(lang === 'ko' ? '선택 영역이 없습니다' : 'No active selection');
+      return;
+    }
+    const ok = engine.selection.expandOrShrink(deltaPx);
+    if (ok) {
+      get().bumpRender();
+      showToast(
+        deltaPx > 0
+          ? lang === 'ko'
+            ? `선택 영역 +${deltaPx}px 확장`
+            : `Expanded selection +${deltaPx}px`
+          : lang === 'ko'
+            ? `선택 영역 ${deltaPx}px 축소`
+            : `Shrunk selection ${deltaPx}px`
+      );
+    }
+  },
 
   setViewport: (patch) => set((s) => ({ viewport: { ...s.viewport, ...patch } })),
   requestFitView: () => set((s) => ({ fitTrigger: s.fitTrigger + 1 })),
@@ -690,6 +736,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const mapX = (x: number) => (mode === 'scale' ? x * sx : x + off.x);
     const mapY = (y: number) => (mode === 'scale' ? y * sy : y + off.y);
 
+    // Snapshot pre-resize state so resizeCanvas is fully undoable
+    const layersBefore = structuredClone(doc.layers);
+    const rulersBefore = structuredClone(doc.rulers);
+    const buffersBefore = cloneBufferMap(engine.buffers);
+
     // Resize every raster buffer and mask buffer in BufferManager
     for (const key of engine.buffers.keys()) {
       const buf = engine.buffers.get(key);
@@ -699,7 +750,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
     engine.buffers.setDimensions(newWidth, newHeight);
     engine.selection.resize(newWidth, newHeight);
-    engine.history.clear();
+    const buffersAfter = cloneBufferMap(engine.buffers);
 
     const nextLayers = doc.layers.map((l) => {
       let next = { ...l };
@@ -811,6 +862,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         vp3: { x: mapX(doc.rulers.perspective.vp3.x), y: mapY(doc.rulers.perspective.vp3.y) },
       },
     };
+
+    engine.history.push({
+      label: '캔버스 크기 조정',
+      kind: 'resize',
+      widthBefore: oldW,
+      heightBefore: oldH,
+      widthAfter: newWidth,
+      heightAfter: newHeight,
+      layersBefore,
+      layersAfter: structuredClone(nextLayers),
+      rulersBefore,
+      rulersAfter: structuredClone(nextRulers),
+      buffersBefore,
+      buffersAfter,
+    });
 
     set((s) => ({
       doc: {
@@ -941,24 +1007,32 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   undo: () => {
-    const next = engine.history.undo(get().doc, engine.buffers);
+    const prevDoc = get().doc;
+    const next = engine.history.undo(prevDoc, engine.buffers);
     if (!next) return;
+    const dimChanged = prevDoc.width !== next.width || prevDoc.height !== next.height;
+    if (dimChanged) engine.selection.resize(next.width, next.height);
     set((s) => ({
       doc: next,
       renderVersion: s.renderVersion + 1,
       historyVersion: s.historyVersion + 1,
+      fitTrigger: dimChanged ? s.fitTrigger + 1 : s.fitTrigger,
       saveStatus: 'dirty',
     }));
     scheduleAutosave(get);
   },
 
   redo: () => {
-    const next = engine.history.redo(get().doc, engine.buffers);
+    const prevDoc = get().doc;
+    const next = engine.history.redo(prevDoc, engine.buffers);
     if (!next) return;
+    const dimChanged = prevDoc.width !== next.width || prevDoc.height !== next.height;
+    if (dimChanged) engine.selection.resize(next.width, next.height);
     set((s) => ({
       doc: next,
       renderVersion: s.renderVersion + 1,
       historyVersion: s.historyVersion + 1,
+      fitTrigger: dimChanged ? s.fitTrigger + 1 : s.fitTrigger,
       saveStatus: 'dirty',
     }));
     scheduleAutosave(get);
@@ -1170,6 +1244,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const obj = layer.vectorObjects.find((o) => o.id === selectedObjectIds[0]);
       if (obj) {
         engine.clipboard = { kind: 'vector', vectorObj: structuredClone(obj) };
+        engine.clipboardPreferExternal = false;
         showToast(lang === 'ko' ? '오브젝트를 복사했습니다' : 'Copied object');
       }
       return;
@@ -1206,6 +1281,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     crop.height = b.height;
     crop.getContext('2d')?.drawImage(tmp, b.x, b.y, b.width, b.height, 0, 0, b.width, b.height);
     engine.clipboard = { kind: 'raster', canvas: crop, x: b.x, y: b.y };
+    engine.clipboardPreferExternal = false;
     showToast(lang === 'ko' ? '복사했습니다' : 'Copied selection');
   },
 
@@ -1858,15 +1934,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     scheduleAutosave(get);
   },
 
-  persistNow: async () => {
-    const { doc } = get();
+  persistNow: async (notify = false) => {
+    const { doc, lang, showToast } = get();
     set({ saveStatus: 'saving' });
     try {
       const payload = serializeDocument(doc, engine.buffers, engine.compositor);
       await saveProjectToDB(payload);
       set({ saveStatus: 'saved' });
+      if (notify) showToast(lang === 'ko' ? '로컬에 저장되었습니다' : 'Saved locally');
     } catch {
       set({ saveStatus: 'dirty' });
+      if (notify) showToast(lang === 'ko' ? '저장에 실패했습니다' : 'Save failed');
     }
   },
 }));

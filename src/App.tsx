@@ -72,8 +72,11 @@ export const App: React.FC = () => {
           st.cutSelection();
           break;
         case 'edit:paste':
-          e.preventDefault();
-          st.pasteClipboard();
+          // Allow native mod+v to fire the paste event so external OS clipboard images can be inspected
+          if (st.shortcuts['edit:paste'] !== 'mod+v') {
+            e.preventDefault();
+            st.pasteClipboard();
+          }
           break;
         case 'edit:select-all':
           e.preventDefault();
@@ -118,7 +121,7 @@ export const App: React.FC = () => {
           break;
         case 'file:save':
           e.preventDefault();
-          void st.persistNow();
+          void st.persistNow(true);
           break;
         case 'file:export':
           e.preventDefault();
@@ -202,25 +205,60 @@ export const App: React.FC = () => {
     const onPaste = (e: ClipboardEvent) => {
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
+      const st = useStudioStore.getState();
       const items = e.clipboardData?.items;
-      if (!items) return;
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith('image/')) {
-          const blob = item.getAsFile();
-          if (blob) {
-            e.preventDefault();
-            void useStudioStore.getState().importImageFile(blob, '붙여넣은 이미지');
-            break;
+      let externalBlob: File | null = null;
+      if (items) {
+        for (const item of Array.from(items)) {
+          if (item.type.startsWith('image/')) {
+            const blob = item.getAsFile();
+            if (blob) {
+              externalBlob = blob;
+              break;
+            }
           }
         }
+      }
+      if (externalBlob && (engine.clipboardPreferExternal || !engine.clipboard)) {
+        e.preventDefault();
+        void st.importImageFile(externalBlob, st.lang === 'ko' ? '붙여넣은 이미지' : 'Pasted Image');
+        st.showToast(st.lang === 'ko' ? '외부 이미지를 붙여넣었습니다' : 'Pasted external image');
+        return;
+      }
+      if (engine.clipboard) {
+        e.preventDefault();
+        st.pasteClipboard();
+        return;
+      }
+      if (externalBlob) {
+        e.preventDefault();
+        void st.importImageFile(externalBlob, st.lang === 'ko' ? '붙여넣은 이미지' : 'Pasted Image');
+        return;
+      }
+      st.pasteClipboard();
+    };
+
+    const onWindowFocus = () => {
+      engine.clipboardPreferExternal = true;
+    };
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      const st = useStudioStore.getState();
+      if (st.saveStatus === 'dirty' && st.hasDrawn) {
+        e.preventDefault();
+        e.returnValue = '';
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('paste', onPaste);
+    window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('paste', onPaste);
+      window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('beforeunload', onBeforeUnload);
     };
   }, []);
 

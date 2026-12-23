@@ -26,6 +26,8 @@ export class BrushEngine {
   private tipCache = new Map<string, HTMLCanvasElement>();
   private texturePatterns = new Map<BrushTextureKind, HTMLCanvasElement>();
   private strokeAntiAlias: AntiAliasLevel = 'medium';
+  private currentIsErase = false;
+  private lastFlushedRect: { x: number; y: number; w: number; h: number } | null = null;
 
   // Last completed stroke endpoint (for Shift+Click straight line continuation)
   lastStrokeEnd: Point | null = null;
@@ -280,7 +282,9 @@ export class BrushEngine {
     this.residualDist = 0;
     this.strokeDistance = 0;
     this.hasDirty = false;
+    this.lastFlushedRect = null;
     this.strokeAntiAlias = settings.pixelMode ? 'none' : (settings.antiAliasing ?? 'medium');
+    this.currentIsErase = settings.blendOp === 'erase' || isTransparentMode;
     this.smoothPoint = { x: sample.x, y: sample.y };
     this.lastPoint = sample;
     this.perspOrigin = { x: sample.x, y: sample.y };
@@ -308,9 +312,9 @@ export class BrushEngine {
     if (picked) this.smudgeColor = picked;
     else this.smudgeColor = hexToRgb(color);
 
-    const isErase = settings.blendOp === 'erase' || isTransparentMode;
+    const isErase = this.currentIsErase;
     this.stampDab(sample.x, sample.y, sample.pressure, color, settings, isErase, selection, sym);
-    if (!isErase) this.flushStrokeComposite(alphaLock, selection, settings.opacity);
+    this.flushStrokeComposite(alphaLock, selection, settings.opacity, isErase);
   }
 
   continueStroke(
@@ -321,7 +325,8 @@ export class BrushEngine {
     selection: SelectionEngine,
     sym: SymmetryRuler,
     persp: PerspectiveRuler,
-    isTransparentMode: boolean
+    isTransparentMode: boolean,
+    deferFlush = false
   ): void {
     if (!this.isDrawing || !this.targetCanvas || !this.lastPoint) return;
 
@@ -345,6 +350,7 @@ export class BrushEngine {
     }
 
     const isErase = settings.blendOp === 'erase' || isTransparentMode;
+    this.currentIsErase = isErase;
     const step = Math.max(1, settings.size * clamp(settings.spacing, 0.04, 1.2));
     let traveled = this.residualDist;
     let stampedAny = false;
@@ -371,11 +377,27 @@ export class BrushEngine {
       this.stampDab(px, py, pp, color, settings, isErase, selection, sym);
       stampedAny = true;
     }
-    if (stampedAny && !isErase) {
-      this.flushStrokeComposite(alphaLock, selection, settings.opacity);
+    if (stampedAny && !deferFlush) {
+      this.flushStrokeComposite(alphaLock, selection, settings.opacity, isErase);
     }
     this.residualDist = traveled - segDist;
     this.lastPoint = { ...sample, x: sx, y: sy, pressure: p };
+  }
+
+  flushCurrentStroke(alphaLock: boolean, selection: SelectionEngine, opacity: number): void {
+    if (!this.isDrawing || !this.targetCanvas || !this.hasDirty) return;
+    this.flushStrokeComposite(alphaLock, selection, opacity, this.currentIsErase);
+  }
+
+  getSnapshotPatch(rect: { x: number; y: number; w: number; h: number }): ImageData | null {
+    const ctx = this.snapshotCanvas.getContext('2d');
+    if (!ctx) return null;
+    const x = clamp(Math.floor(rect.x), 0, this.snapshotCanvas.width - 1);
+    const y = clamp(Math.floor(rect.y), 0, this.snapshotCanvas.height - 1);
+    const w = clamp(Math.ceil(rect.w), 1, this.snapshotCanvas.width - x);
+    const h = clamp(Math.ceil(rect.h), 1, this.snapshotCanvas.height - y);
+    if (w <= 0 || h <= 0) return null;
+    return ctx.getImageData(x, y, w, h);
   }
 
   /**
@@ -389,14 +411,21 @@ export class BrushEngine {
       ctx.save();
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
-      ctx.clearRect(0, 0, this.targetCanvas.width, this.targetCanvas.height);
-      ctx.drawImage(this.snapshotCanvas, 0, 0);
+      if (this.lastFlushedRect) {
+        const { x, y, w, h } = this.lastFlushedRect;
+        ctx.clearRect(x, y, w, h);
+        ctx.drawImage(this.snapshotCanvas, x, y, w, h, x, y, w, h);
+      } else {
+        ctx.clearRect(0, 0, this.targetCanvas.width, this.targetCanvas.height);
+        ctx.drawImage(this.snapshotCanvas, 0, 0);
+      }
       ctx.restore();
     }
     this.isDrawing = false;
     this.lastPoint = null;
     this.smoothPoint = null;
     this.hasDirty = false;
+    this.lastFlushedRect = null;
     this.targetCanvas = null;
     return true;
   }
@@ -448,7 +477,7 @@ export class BrushEngine {
       this.strokeDistance += step;
       this.stampDab(px, py, 0.75, color, straightSettings, isErase, selection, sym);
     }
-    if (!isErase) this.flushStrokeComposite(alphaLock, selection, settings.opacity);
+    this.flushStrokeComposite(alphaLock, selection, settings.opacity, isErase);
     this.lastPoint = { x: to.x, y: to.y, pressure: 0.75, tiltX: 0, tiltY: 0, time: 1 };
     const result = this.endStroke();
     this.lastStrokeEnd = { x: to.x, y: to.y };
@@ -462,6 +491,7 @@ export class BrushEngine {
     this.isDrawing = false;
     this.lastPoint = null;
     this.smoothPoint = null;
+    this.lastFlushedRect = null;
     if (!this.hasDirty || !this.targetCanvas) return { dirtyRect: null };
     const x = clamp(Math.floor(this.dirtyMinX), 0, this.targetCanvas.width);
     const y = clamp(Math.floor(this.dirtyMinY), 0, this.targetCanvas.height);
@@ -536,47 +566,22 @@ export class BrushEngine {
 
       this.expandDirty(fx, fy, drawSz * 0.75);
 
-      if (isErase) {
-        tCtx.save();
-        tCtx.imageSmoothingEnabled = !noAA;
-        if (!noAA) tCtx.imageSmoothingQuality = 'high';
-        tCtx.globalCompositeOperation = 'destination-out';
-        tCtx.globalAlpha = flowAlpha * settings.opacity;
-        if (selection.active && sCtx) {
-          const w = this.targetCanvas.width;
-          const h = this.targetCanvas.height;
-          sCtx.clearRect(0, 0, w, h);
-          sCtx.globalCompositeOperation = 'source-over';
-          sCtx.save();
-          sCtx.imageSmoothingEnabled = !noAA;
-          sCtx.translate(fx, fy);
-          if (settings.angle) sCtx.rotate((settings.angle * Math.PI) / 180);
-          sCtx.drawImage(tip, -drawSz / 2, -drawSz / 2, drawSz, drawSz);
-          sCtx.restore();
-          sCtx.globalCompositeOperation = 'destination-in';
-          sCtx.drawImage(selection.maskCanvas, 0, 0);
-          sCtx.globalCompositeOperation = 'source-over';
-          tCtx.drawImage(this.strokeLayer, 0, 0);
-        } else {
-          tCtx.translate(fx, fy);
-          if (settings.angle) tCtx.rotate((settings.angle * Math.PI) / 180);
-          tCtx.drawImage(tip, -drawSz / 2, -drawSz / 2, drawSz, drawSz);
-        }
-        tCtx.restore();
-      } else if (sCtx) {
-        // Accumulate dabs into strokeLayer so opacity capping + alphaLock + selection compose cleanly
+      if (sCtx) {
+        // Accumulate both normal and eraser dabs into strokeLayer for opacity capping, true binary no-AA, and clean selection masking
         sCtx.save();
         sCtx.imageSmoothingEnabled = !noAA;
         if (!noAA) sCtx.imageSmoothingQuality = 'high';
+        sCtx.globalCompositeOperation = 'source-over';
         sCtx.globalAlpha = flowAlpha;
+        const fillCol = isErase ? '#000000' : useColor;
         if (settings.pixelMode) {
           const px = Math.round(fx - drawSz / 2);
           const py = Math.round(fy - drawSz / 2);
-          sCtx.fillStyle = useColor;
+          sCtx.fillStyle = fillCol;
           sCtx.fillRect(px, py, drawSz, drawSz);
         } else if (noAA && !settings.angle && Math.abs(settings.aspectRatio - 1) < 0.02 && settings.texture === 'none') {
           // Crisp direct pixel-grid disc for zero anti-aliasing
-          sCtx.fillStyle = useColor;
+          sCtx.fillStyle = fillCol;
           const r = Math.max(0.5, drawSz / 2);
           const rSq = r * r;
           const x0 = Math.floor(fx - r);
@@ -609,22 +614,42 @@ export class BrushEngine {
   private flushStrokeComposite(
     alphaLock: boolean,
     selection: SelectionEngine,
-    opacity: number
+    opacity: number,
+    isErase = false
   ): void {
-    if (!this.targetCanvas) return;
+    if (!this.targetCanvas || !this.hasDirty) return;
     const tCtx = this.targetCanvas.getContext('2d');
     if (!tCtx) return;
 
     const noAA = this.strokeAntiAlias === 'none';
     const w = this.targetCanvas.width;
     const h = this.targetCanvas.height;
+
+    let rx0 = clamp(Math.floor(this.dirtyMinX) - 4, 0, w);
+    let ry0 = clamp(Math.floor(this.dirtyMinY) - 4, 0, h);
+    let rx1 = clamp(Math.ceil(this.dirtyMaxX) + 4, 0, w);
+    let ry1 = clamp(Math.ceil(this.dirtyMaxY) + 4, 0, h);
+    if (this.lastFlushedRect) {
+      rx0 = Math.min(rx0, this.lastFlushedRect.x);
+      ry0 = Math.min(ry0, this.lastFlushedRect.y);
+      rx1 = Math.max(rx1, this.lastFlushedRect.x + this.lastFlushedRect.w);
+      ry1 = Math.max(ry1, this.lastFlushedRect.y + this.lastFlushedRect.h);
+    }
+    const dw = rx1 - rx0;
+    const dh = ry1 - ry0;
+    if (dw <= 0 || dh <= 0) return;
+    this.lastFlushedRect = { x: rx0, y: ry0, w: dw, h: dh };
+
     tCtx.save();
     tCtx.imageSmoothingEnabled = !noAA;
     if (!noAA) tCtx.imageSmoothingQuality = 'high';
-    tCtx.clearRect(0, 0, w, h);
-    tCtx.drawImage(this.snapshotCanvas, 0, 0);
+    tCtx.globalCompositeOperation = 'source-over';
+    tCtx.globalAlpha = 1;
+    tCtx.clearRect(rx0, ry0, dw, dh);
+    tCtx.drawImage(this.snapshotCanvas, rx0, ry0, dw, dh, rx0, ry0, dw, dh);
 
-    if (alphaLock || selection.active || noAA) {
+    const needsTmp = isErase ? (selection.active || noAA) : (alphaLock || selection.active || noAA);
+    if (needsTmp) {
       if (this.compositeTmpCanvas.width !== w || this.compositeTmpCanvas.height !== h) {
         this.compositeTmpCanvas.width = w;
         this.compositeTmpCanvas.height = h;
@@ -634,35 +659,34 @@ export class BrushEngine {
         tmpCtx.save();
         tmpCtx.imageSmoothingEnabled = !noAA;
         tmpCtx.globalCompositeOperation = 'source-over';
-        tmpCtx.clearRect(0, 0, w, h);
-        tmpCtx.drawImage(this.strokeLayer, 0, 0);
-        if (noAA && this.hasDirty) {
-          const dx = clamp(Math.floor(this.dirtyMinX), 0, w - 1);
-          const dy = clamp(Math.floor(this.dirtyMinY), 0, h - 1);
-          const dw = clamp(Math.ceil(this.dirtyMaxX) - dx, 1, w - dx);
-          const dh = clamp(Math.ceil(this.dirtyMaxY) - dy, 1, h - dy);
-          const img = tmpCtx.getImageData(dx, dy, dw, dh);
+        tmpCtx.globalAlpha = 1;
+        tmpCtx.clearRect(rx0, ry0, dw, dh);
+        tmpCtx.drawImage(this.strokeLayer, rx0, ry0, dw, dh, rx0, ry0, dw, dh);
+        if (noAA) {
+          const img = tmpCtx.getImageData(rx0, ry0, dw, dh);
           const d = img.data;
           for (let i = 3; i < d.length; i += 4) {
             d[i] = d[i] >= 128 ? 255 : 0;
           }
-          tmpCtx.putImageData(img, dx, dy);
+          tmpCtx.putImageData(img, rx0, ry0);
         }
-        if (alphaLock) {
+        if (!isErase && alphaLock) {
           tmpCtx.globalCompositeOperation = 'destination-in';
-          tmpCtx.drawImage(this.snapshotCanvas, 0, 0);
+          tmpCtx.drawImage(this.snapshotCanvas, rx0, ry0, dw, dh, rx0, ry0, dw, dh);
         }
         if (selection.active) {
           tmpCtx.globalCompositeOperation = 'destination-in';
-          tmpCtx.drawImage(selection.maskCanvas, 0, 0);
+          tmpCtx.drawImage(selection.maskCanvas, rx0, ry0, dw, dh, rx0, ry0, dw, dh);
         }
         tmpCtx.restore();
+        tCtx.globalCompositeOperation = isErase ? 'destination-out' : 'source-over';
         tCtx.globalAlpha = opacity;
-        tCtx.drawImage(this.compositeTmpCanvas, 0, 0);
+        tCtx.drawImage(this.compositeTmpCanvas, rx0, ry0, dw, dh, rx0, ry0, dw, dh);
       }
     } else {
+      tCtx.globalCompositeOperation = isErase ? 'destination-out' : 'source-over';
       tCtx.globalAlpha = opacity;
-      tCtx.drawImage(this.strokeLayer, 0, 0);
+      tCtx.drawImage(this.strokeLayer, rx0, ry0, dw, dh, rx0, ry0, dw, dh);
     }
     tCtx.restore();
   }

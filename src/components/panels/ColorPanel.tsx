@@ -10,6 +10,7 @@ export const ColorPanel: React.FC = () => {
   const transparentColor = useStudioStore((s) => s.transparentColor);
   const palettes = useStudioStore((s) => s.palettes);
   const activePaletteId = useStudioStore((s) => s.activePaletteId);
+  const recentColors = useStudioStore((s) => s.recentColors);
   const lang = useStudioStore((s) => s.lang);
 
   const setPrimaryColor = useStudioStore((s) => s.setPrimaryColor);
@@ -216,6 +217,26 @@ export const ColorPanel: React.FC = () => {
         <div className="slider-row">
           <div className="slider-row-head"><span>B</span><strong>{b}</strong></div>
           <input type="range" className="slider" min={0} max={255} value={b} onChange={(e) => setPrimaryColor(rgbToHex(r, g, Number(e.target.value)))} />
+        </div>
+      </div>
+
+      <div className="divider-h" />
+
+      {/* Recent Colors */}
+      <div className="panel-section" id="recent-colors-section">
+        <div className="panel-title">
+          <span>{t(lang, 'recentColors')}</span>
+        </div>
+        <div className="swatch-grid">
+          {recentColors.map((c, i) => (
+            <button
+              key={`${c}-${i}`}
+              className="swatch-cell"
+              style={{ background: c }}
+              title={c.toUpperCase()}
+              onClick={() => setPrimaryColor(c)}
+            />
+          ))}
         </div>
       </div>
 

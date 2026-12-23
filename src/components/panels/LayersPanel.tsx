@@ -144,6 +144,14 @@ export const LayersPanel: React.FC = () => {
               {editingMaskLayerId === activeLayer.id ? (lang === 'ko' ? '마스크*' : 'Mask*') : (lang === 'ko' ? '마스크' : 'Mask')}
             </button>
             <button
+              id="btn-layer-ref"
+              className={`chip ${activeLayer.isReference ? 'active' : ''}`}
+              onClick={() => updateLayer(activeLayer.id, { isReference: !activeLayer.isReference }, '참조 레이어 토글')}
+              title={lang === 'ko' ? '채우기·마술봉 참조 레이어로 지정' : 'Use as reference layer for Fill & Wand'}
+            >
+              {t(lang, 'refLayer')}
+            </button>
+            <button
               className={`chip ${activeLayer.effects?.screentone?.enabled ? 'active' : ''}`}
               onClick={() =>
                 updateLayer(
@@ -330,6 +338,7 @@ export const LayersPanel: React.FC = () => {
               )}
               <span className="layer-sub">
                 <span>{blendLabel(lang, layer.blendMode)} · {Math.round(layer.opacity * 100)}%</span>
+                {layer.isReference && <span className="layer-badge on">REF</span>}
                 {layer.clippingMask && <span className="layer-badge on">CLIP</span>}
                 {layer.alphaLock && <span className="layer-badge on">α</span>}
                 {layer.maskEnabled && <span className="layer-badge on">M</span>}

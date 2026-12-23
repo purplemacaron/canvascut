@@ -452,6 +452,22 @@ export const CanvasViewport: React.FC = () => {
     paintDisplay();
   }, [doc, renderVersion, viewport, size, antsOffset, paintDisplay]);
 
+  const rafPaintRef = useRef<number | null>(null);
+  const cancelScheduledPaint = useCallback(() => {
+    if (rafPaintRef.current !== null) {
+      cancelAnimationFrame(rafPaintRef.current);
+      rafPaintRef.current = null;
+    }
+  }, []);
+  const schedulePaint = useCallback(() => {
+    if (rafPaintRef.current !== null) return;
+    rafPaintRef.current = requestAnimationFrame(() => {
+      rafPaintRef.current = null;
+      paintDisplay();
+    });
+  }, [paintDisplay]);
+  useEffect(() => () => cancelScheduledPaint(), [cancelScheduledPaint]);
+
   // Raster Transform Session management
   const commitRasterTransform = useCallback(() => {
     const sess = rasterSessionRef.current;
@@ -948,7 +964,6 @@ export const CanvasViewport: React.FC = () => {
 
       // Shift+Click connects straight line from last stroke endpoint
       if (e.shiftKey && !stNow.straightLineBrush && engine.brush.lastStrokeEnd && e.pointerType !== 'touch') {
-        const beforeImg = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
         const { dirtyRect } = engine.brush.drawStraightSegment(
           target,
           engine.brush.lastStrokeEnd,
@@ -961,9 +976,13 @@ export const CanvasViewport: React.FC = () => {
           transparentColor
         );
         if (dirtyRect) {
-          const after = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
-          stNow.pushRasterHistory(activeTool === 'eraser' ? '직선 지우개' : '직선 브러시', key, { x: 0, y: 0, w: target.width, h: target.height }, beforeImg, after);
+          const before = engine.brush.getSnapshotPatch(dirtyRect);
+          if (before) {
+            const after = target.getContext('2d')!.getImageData(dirtyRect.x, dirtyRect.y, dirtyRect.w, dirtyRect.h);
+            stNow.pushRasterHistory(activeTool === 'eraser' ? '직선 지우개' : '직선 브러시', key, dirtyRect, before, after);
+          }
         }
+        if (activeTool !== 'eraser' && !transparentColor && !isMask) stNow.recordRecentColor(primaryColor);
         setHasDrawn(true);
         stNow.bumpRender();
         return;
@@ -983,7 +1002,6 @@ export const CanvasViewport: React.FC = () => {
         return;
       }
 
-      const beforeImg = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
       brushDownTimeRef.current = performance.now();
 
       engine.brush.beginStroke(
@@ -1003,12 +1021,12 @@ export const CanvasViewport: React.FC = () => {
         ...gesture.current,
         kind: 'brush',
         bufferKey: key,
-        beforeImg,
+        beforeImg: undefined,
         startCanvas: pt,
         currCanvas: pt,
       };
       if (!hasDrawn) setHasDrawn(true);
-      paintDisplay();
+      schedulePaint();
       return;
     }
 
@@ -1075,8 +1093,20 @@ export const CanvasViewport: React.FC = () => {
       const st = useStudioStore.getState();
       const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
       const target = engine.buffers.getOrCreate(key, doc.width, doc.height);
+      let sample: HTMLCanvasElement;
+      if (st.fillSampleMode === 'reference') {
+        const refCanvas = engine.compositor.renderReference(doc);
+        if (!refCanvas) {
+          st.showToast(lang === 'ko' ? '참조 레이어가 지정되지 않았습니다' : 'No reference layer set');
+          return;
+        }
+        sample = refCanvas;
+      } else if (st.fillSampleMode === 'all') {
+        sample = engine.compositor.render(doc, { includeChecker: false });
+      } else {
+        sample = target;
+      }
       const before = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
-      const sample = st.fillSampleAll ? engine.compositor.render(doc, { includeChecker: false }) : target;
       const [r, g, b] = hexToRgb(primaryColor);
       const ok = engine.selection.floodFill(
         target,
@@ -1092,6 +1122,7 @@ export const CanvasViewport: React.FC = () => {
       if (ok) {
         const after = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
         st.pushRasterHistory('페인트 채우기', key, { x: 0, y: 0, w: target.width, h: target.height }, before, after);
+        if (!transparentColor) st.recordRecentColor(primaryColor);
         st.bumpRender();
         setHasDrawn(true);
       }
@@ -1101,7 +1132,25 @@ export const CanvasViewport: React.FC = () => {
     // Magic Wand
     if (activeTool === 'magic-wand') {
       const st = useStudioStore.getState();
-      const sample = engine.compositor.render(doc, { includeChecker: false });
+      let sample: HTMLCanvasElement;
+      if (st.fillSampleMode === 'reference') {
+        const refCanvas = engine.compositor.renderReference(doc);
+        if (!refCanvas) {
+          st.showToast(lang === 'ko' ? '참조 레이어가 지정되지 않았습니다' : 'No reference layer set');
+          return;
+        }
+        sample = refCanvas;
+      } else if (st.fillSampleMode === 'current') {
+        const al = doc.layers.find((l) => l.id === activeLayerId);
+        if (al?.type === 'raster') {
+          const key = engine.buffers.getBufferKey(al.id, al.isAnimated, doc.animation.currentFrame, false);
+          sample = engine.buffers.getOrCreate(key, doc.width, doc.height);
+        } else {
+          sample = engine.compositor.render(doc, { includeChecker: false });
+        }
+      } else {
+        sample = engine.compositor.render(doc, { includeChecker: false });
+      }
       engine.selection.magicWandSelect(sample, pt.x, pt.y, st.fillTolerance, st.selectionAntiAlias, st.selectionFeather);
       st.bumpRender();
       return;
@@ -1604,6 +1653,7 @@ export const CanvasViewport: React.FC = () => {
     if (g.kind === 'brush') {
       const layer = doc.layers.find((l) => l.id === activeLayerId);
       const isMask = editingMaskLayerId === activeLayerId;
+      const alphaLock = isMask ? false : Boolean(layer?.alphaLock);
       const coalesced = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [e.nativeEvent];
       for (const ev of coalesced) {
         const cpt = toCanvasPt(ev.clientX, ev.clientY);
@@ -1611,14 +1661,16 @@ export const CanvasViewport: React.FC = () => {
           { x: cpt.x, y: cpt.y, pressure: ev.pressure || 0.5, tiltX: ev.tiltX || 0, tiltY: ev.tiltY || 0, time: ev.timeStamp },
           isMask ? '#000000' : primaryColor,
           brushSettings,
-          isMask ? false : Boolean(layer?.alphaLock),
+          alphaLock,
           engine.selection,
           doc.rulers.symmetry,
           doc.rulers.perspective,
-          transparentColor
+          transparentColor,
+          true
         );
       }
-      paintDisplay();
+      engine.brush.flushCurrentStroke(alphaLock, engine.selection, brushSettings.opacity);
+      schedulePaint();
       return;
     }
 
@@ -1626,7 +1678,7 @@ export const CanvasViewport: React.FC = () => {
       const target = engine.buffers.get(g.bufferKey);
       if (target) {
         engine.liquify.apply(target, pt.x, pt.y, brushSettings.size, st.liquifyStrength, st.liquifyMode);
-        paintDisplay();
+        schedulePaint();
       }
       return;
     }
@@ -2010,6 +2062,7 @@ export const CanvasViewport: React.FC = () => {
 
   const onPointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     clearLongPressTimer();
+    cancelScheduledPaint();
     setLoupe(null);
     if (e.pointerType === 'touch') finishTouchPointer(e.pointerId, e.timeStamp);
     if (gesture.current.kind === 'brush') {
@@ -2024,6 +2077,7 @@ export const CanvasViewport: React.FC = () => {
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     clearLongPressTimer();
+    cancelScheduledPaint();
     setLoupe(null);
     if (e.pointerType === 'touch') {
       const wasMulti = multiTouchRef.current.active;
@@ -2074,7 +2128,6 @@ export const CanvasViewport: React.FC = () => {
       const isMask = st.editingMaskLayerId === layer?.id;
       const target = engine.buffers.get(g.bufferKey);
       if (target && layer && Math.hypot(g.currCanvas.x - g.startCanvas.x, g.currCanvas.y - g.startCanvas.y) >= 1) {
-        const before = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
         const { dirtyRect } = engine.brush.drawStraightSegment(
           target,
           g.startCanvas,
@@ -2087,9 +2140,13 @@ export const CanvasViewport: React.FC = () => {
           st.transparentColor
         );
         if (dirtyRect) {
-          const after = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
-          st.pushRasterHistory(activeTool === 'eraser' ? '직선 지우개' : '직선 브러시', g.bufferKey, { x: 0, y: 0, w: target.width, h: target.height }, before, after);
+          const before = engine.brush.getSnapshotPatch(dirtyRect);
+          if (before) {
+            const after = target.getContext('2d')!.getImageData(dirtyRect.x, dirtyRect.y, dirtyRect.w, dirtyRect.h);
+            st.pushRasterHistory(activeTool === 'eraser' ? '직선 지우개' : '직선 브러시', g.bufferKey, dirtyRect, before, after);
+          }
         }
+        if (activeTool !== 'eraser' && !st.transparentColor && !isMask) st.recordRecentColor(st.primaryColor);
         setHasDrawn(true);
         st.bumpRender();
       }
@@ -2117,6 +2174,7 @@ export const CanvasViewport: React.FC = () => {
         if (ok) {
           const after = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
           st.pushRasterHistory('그라데이션 채우기', g.bufferKey, { x: 0, y: 0, w: target.width, h: target.height }, before, after);
+          if (!isMask) st.recordRecentColor(st.primaryColor);
           setHasDrawn(true);
           st.bumpRender();
         }
@@ -2126,16 +2184,18 @@ export const CanvasViewport: React.FC = () => {
 
     if (g.kind === 'brush') {
       const { dirtyRect } = engine.brush.endStroke();
-      if (dirtyRect && g.bufferKey && g.beforeImg) {
+      const st = useStudioStore.getState();
+      if (dirtyRect && g.bufferKey) {
         const target = engine.buffers.get(g.bufferKey);
-        if (target) {
-          const after = target.getContext('2d')!.getImageData(0, 0, target.width, target.height);
-          useStudioStore
-            .getState()
-            .pushRasterHistory(activeTool === 'eraser' ? '지우개' : '브러시 스트로크', g.bufferKey, { x: 0, y: 0, w: target.width, h: target.height }, g.beforeImg, after);
+        const before = engine.brush.getSnapshotPatch(dirtyRect);
+        if (target && before) {
+          const after = target.getContext('2d')!.getImageData(dirtyRect.x, dirtyRect.y, dirtyRect.w, dirtyRect.h);
+          st.pushRasterHistory(activeTool === 'eraser' ? '지우개' : '브러시 스트로크', g.bufferKey, dirtyRect, before, after);
         }
+        const isMask = st.editingMaskLayerId === st.activeLayerId;
+        if (activeTool !== 'eraser' && !st.transparentColor && !isMask) st.recordRecentColor(st.primaryColor);
       }
-      useStudioStore.getState().bumpRender();
+      st.bumpRender();
       return;
     }
 
@@ -3299,6 +3359,12 @@ export const CanvasViewport: React.FC = () => {
           </button>
           <button className="btn sm" onClick={() => st.clearActiveLayer()}>
             {lang === 'ko' ? '지우기' : 'Clear'}
+          </button>
+          <button className="btn sm" onClick={() => st.expandSelection(2)}>
+            {lang === 'ko' ? '확장' : 'Expand'}
+          </button>
+          <button className="btn sm" onClick={() => st.expandSelection(-2)}>
+            {lang === 'ko' ? '축소' : 'Shrink'}
           </button>
           <button className="btn sm" onClick={() => { engine.selection.invert(); st.bumpRender(); }}>
             {lang === 'ko' ? '반전' : 'Invert'}

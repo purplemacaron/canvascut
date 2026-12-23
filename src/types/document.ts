@@ -315,6 +315,7 @@ export interface Layer {
   expanded?: boolean;
   effects: LayerEffects;
   isAnimated?: boolean;
+  isReference?: boolean;
   // Type-specific payloads
   vectorObjects?: VectorObject[];
   textData?: TextLayerData;

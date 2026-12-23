@@ -939,12 +939,12 @@
 /* Layers Panel */
 .layer-toolbar {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 3px;
 }
 
 .layer-toolbar .chip {
-  padding: 0 2px;
+  padding: 0 4px;
   font-size: 10px;
 }
 

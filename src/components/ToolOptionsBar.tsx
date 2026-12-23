@@ -66,7 +66,7 @@ export const ToolOptionsBar: React.FC = () => {
   const bubbleStyle = useStudioStore((s) => s.bubbleStyle);
   const fillTolerance = useStudioStore((s) => s.fillTolerance);
   const fillExpand = useStudioStore((s) => s.fillExpand);
-  const fillSampleAll = useStudioStore((s) => s.fillSampleAll);
+  const fillSampleMode = useStudioStore((s) => s.fillSampleMode);
   const fillAntiAlias = useStudioStore((s) => s.fillAntiAlias);
   const fillCloseGap = useStudioStore((s) => s.fillCloseGap);
   const selectionAntiAlias = useStudioStore((s) => s.selectionAntiAlias);
@@ -401,12 +401,27 @@ export const ToolOptionsBar: React.FC = () => {
               </button>
             </>
           )}
-          <button
-            className={`chip ${fillSampleAll ? 'active' : ''}`}
-            onClick={() => setFillOptions({ fillSampleAll: !fillSampleAll })}
-          >
-            {t(lang, 'refAllLayers')}
-          </button>
+          <div className="divider-v" />
+          <div className="opt-item" style={{ gap: 2 }}>
+            {(['all', 'reference', 'current'] as const).map((m) => (
+              <button
+                key={m}
+                id={`sample-mode-${m}`}
+                className={`chip ${fillSampleMode === m ? 'active' : ''}`}
+                style={{ padding: '0 6px', height: 20, fontSize: 10 }}
+                onClick={() => setFillOptions({ fillSampleMode: m })}
+                title={
+                  m === 'all'
+                    ? (lang === 'ko' ? '모든 표시 레이어 참조' : 'Sample all visible layers')
+                    : m === 'reference'
+                      ? (lang === 'ko' ? '참조(REF)로 지정된 레이어만 참조' : 'Sample reference layers only')
+                      : (lang === 'ko' ? '현재 레이어만 참조' : 'Sample current layer only')
+                }
+              >
+                {m === 'all' ? t(lang, 'sampleAll') : m === 'reference' ? t(lang, 'sampleRef') : t(lang, 'sampleCurrent')}
+              </button>
+            ))}
+          </div>
         </>
       )}
 

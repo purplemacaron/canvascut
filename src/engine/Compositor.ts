@@ -435,6 +435,57 @@ export class Compositor {
     return this.master;
   }
 
+  renderReference(doc: CanvasCutDocument, frameOverride?: number): HTMLCanvasElement | null {
+    const folderMap = new Map<string, Layer>();
+    for (const l of doc.layers) {
+      if (l.type === 'folder') folderMap.set(l.id, l);
+    }
+    const isLayerVisible = (l: Layer): { visible: boolean; opacity: number } => {
+      if (!l.visible) return { visible: false, opacity: 0 };
+      let op = l.opacity;
+      let pid = l.parentId;
+      let guard = 0;
+      while (pid && guard < 10) {
+        const parent = folderMap.get(pid);
+        if (!parent) break;
+        if (!parent.visible) return { visible: false, opacity: 0 };
+        op *= parent.opacity;
+        pid = parent.parentId;
+        guard++;
+      }
+      return { visible: true, opacity: op };
+    };
+
+    const hasRef = doc.layers.some((l) => l.type !== 'folder' && l.isReference && isLayerVisible(l).visible);
+    if (!hasRef) return null;
+
+    const { width, height } = doc;
+    const refCanvas = this.buffers.getScratch('refRender', width, height);
+    const ctx = refCanvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, width, height);
+
+    const layerScratch = this.buffers.getScratch('refLayerScratch', width, height);
+    const frame = frameOverride ?? doc.animation.currentFrame;
+
+    for (let i = 0; i < doc.layers.length; i++) {
+      const layer = doc.layers[i];
+      if (layer.type === 'folder' || layer.type === 'adjustment' || !layer.isReference) continue;
+      const vis = isLayerVisible(layer);
+      if (!vis.visible || vis.opacity <= 0.001) continue;
+      if (!this.renderLayerContent(layer, doc, layerScratch, frame)) continue;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.globalAlpha = vis.opacity;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(layerScratch, 0, 0);
+      ctx.restore();
+    }
+
+    return refCanvas;
+  }
+
   renderFrameThumbnail(doc: CanvasCutDocument, frame: number, maxW = 112, maxH = 76): string {
     const scale = Math.min(maxW / doc.width, maxH / doc.height);
     const out = document.createElement('canvas');

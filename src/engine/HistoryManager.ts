@@ -1,11 +1,37 @@
-import type { CanvasCutDocument, Layer } from '../types/document';
+import type { CanvasCutDocument, Layer, RulerConfig } from '../types/document';
 import type { BufferManager } from './BufferManager';
+
+export function cloneBufferMap(buffers: BufferManager): Map<string, HTMLCanvasElement> {
+  const map = new Map<string, HTMLCanvasElement>();
+  for (const key of buffers.keys()) {
+    const src = buffers.get(key);
+    if (!src) continue;
+    const copy = document.createElement('canvas');
+    copy.width = src.width;
+    copy.height = src.height;
+    copy.getContext('2d')?.drawImage(src, 0, 0);
+    map.set(key, copy);
+  }
+  return map;
+}
+
+function restoreBufferMap(buffers: BufferManager, snapshot: Map<string, HTMLCanvasElement>, w: number, h: number): void {
+  buffers.setDimensions(w, h);
+  buffers.clearAll();
+  for (const [key, src] of snapshot.entries()) {
+    const copy = document.createElement('canvas');
+    copy.width = src.width;
+    copy.height = src.height;
+    copy.getContext('2d')?.drawImage(src, 0, 0);
+    buffers.set(key, copy);
+  }
+}
 
 export interface HistoryEntry {
   id: string;
   label: string;
   timestamp: number;
-  kind: 'raster' | 'doc';
+  kind: 'raster' | 'doc' | 'resize';
   // For raster patch undo
   bufferKey?: string;
   rect?: { x: number; y: number; w: number; h: number };
@@ -16,6 +42,15 @@ export interface HistoryEntry {
   layersAfter?: Layer[];
   bgBefore?: string;
   bgAfter?: string;
+  // For undoable canvas resize
+  widthBefore?: number;
+  heightBefore?: number;
+  widthAfter?: number;
+  heightAfter?: number;
+  rulersBefore?: RulerConfig;
+  rulersAfter?: RulerConfig;
+  buffersBefore?: Map<string, HTMLCanvasElement>;
+  buffersAfter?: Map<string, HTMLCanvasElement>;
 }
 
 export class HistoryManager {
@@ -70,6 +105,17 @@ export class HistoryManager {
         updatedAt: Date.now(),
       };
     }
+    if (entry.kind === 'resize' && entry.widthBefore && entry.heightBefore && entry.buffersBefore && entry.layersBefore) {
+      restoreBufferMap(buffers, entry.buffersBefore, entry.widthBefore, entry.heightBefore);
+      return {
+        ...doc,
+        width: entry.widthBefore,
+        height: entry.heightBefore,
+        layers: structuredClone(entry.layersBefore),
+        rulers: entry.rulersBefore ? structuredClone(entry.rulersBefore) : doc.rulers,
+        updatedAt: Date.now(),
+      };
+    }
     return null;
   }
 
@@ -87,6 +133,17 @@ export class HistoryManager {
         ...doc,
         layers: structuredClone(entry.layersAfter),
         backgroundColor: entry.bgAfter ?? doc.backgroundColor,
+        updatedAt: Date.now(),
+      };
+    }
+    if (entry.kind === 'resize' && entry.widthAfter && entry.heightAfter && entry.buffersAfter && entry.layersAfter) {
+      restoreBufferMap(buffers, entry.buffersAfter, entry.widthAfter, entry.heightAfter);
+      return {
+        ...doc,
+        width: entry.widthAfter,
+        height: entry.heightAfter,
+        layers: structuredClone(entry.layersAfter),
+        rulers: entry.rulersAfter ? structuredClone(entry.rulersAfter) : doc.rulers,
         updatedAt: Date.now(),
       };
     }
