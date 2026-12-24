@@ -1074,13 +1074,35 @@
 }
 
 .timeline-toolbar {
-  height: 32px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--border-subtle);
   gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.timeline-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.timeline-group {
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.timeline-frame-readout {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  min-width: 38px;
+  text-align: center;
 }
 
 .timeline-frames {
@@ -1100,6 +1122,7 @@
   border-radius: var(--radius-md);
   background: var(--bg-panel);
   border: none;
+  padding: 0;
   cursor: pointer;
   overflow: hidden;
   flex-shrink: 0;
@@ -1112,9 +1135,34 @@
   background: var(--bg-elevated);
 }
 
+.frame-card.active {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
 .frame-card.active .frame-num {
   background: var(--accent);
   color: #fff;
+}
+
+.layer-badge-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 15px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+  margin-left: 3px;
+}
+
+.layer-badge-btn.on {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .frame-card img, .frame-card canvas {
@@ -2820,4 +2868,312 @@ a.icon-btn,
   font-size: 11px;
   color: var(--text-muted);
   text-align: center;
+}
+
+/* Upload menu alignment & layer upload buttons */
+.menu-dropdown-right {
+  left: auto;
+  right: 0;
+}
+
+.layer-upload-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.layer-upload-row .btn {
+  justify-content: center;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Color Panel shade/tint ramp */
+.color-ramp-row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  height: 20px;
+}
+
+.color-ramp-swatch {
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.1s ease;
+}
+
+.color-ramp-swatch:hover {
+  transform: scaleY(1.18);
+  z-index: 1;
+}
+
+.color-ramp-swatch.current {
+  box-shadow: inset 0 0 0 2px #fff, 0 0 0 1px #111;
+}
+
+/* Brush panel collapsible advanced nib section */
+.brush-adv-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 4px;
+  text-align: left;
+}
+
+.brush-adv-toggle:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.brush-adv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 2px 2px;
+}
+
+/* Canvas drag-drop file upload overlay */
+.canvas-drop-overlay {
+  position: absolute;
+  inset: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(20, 24, 30, 0.72);
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+  border-radius: var(--radius-md);
+  color: #f3f6fa;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 80;
+}
+
+.canvas-drop-sub {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: rgba(243, 246, 250, 0.78);
+}
+
+/* HomeScreen Templates Grid */
+.home-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.home-tpl-card {
+  display: flex;
+  flex-direction: column;
+  border: none;
+  padding: 8px;
+  gap: 8px;
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, transform 0.12s ease;
+}
+
+.home-tpl-card:hover {
+  background: var(--bg-hover);
+  transform: translateY(-1px);
+}
+
+.home-tpl-art {
+  position: relative;
+  width: 100%;
+  height: 76px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.home-tpl-bar,
+.home-tpl-rect,
+.home-tpl-badge {
+  position: absolute;
+  border-radius: 2px;
+}
+
+.home-tpl-badge {
+  width: 16px;
+  height: 16px;
+}
+
+.home-tpl-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.home-tpl-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-tpl-desc {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-tpl-dim {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+/* Assets Library Modal */
+.asset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.asset-grid-2 {
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+}
+
+.asset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: center;
+  transition: background 0.12s ease;
+}
+
+.asset-card:hover {
+  background: var(--bg-hover);
+}
+
+.asset-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 54px;
+  overflow: hidden;
+  color: var(--text-primary);
+}
+
+.asset-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Interactive Tutorial Spotlight Overlay */
+.tutorial-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  pointer-events: auto;
+  background: rgba(8, 10, 14, 0.36);
+}
+
+.tutorial-spotlight {
+  position: fixed;
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px var(--accent), 0 0 0 200vmax rgba(8, 10, 14, 0.56);
+  pointer-events: none;
+  transition: left 0.18s ease, top 0.18s ease, width 0.18s ease, height 0.18s ease;
+}
+
+.tutorial-card {
+  position: fixed;
+  width: min(320px, calc(100vw - 24px));
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tutorial-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tutorial-step-count {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.tutorial-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.tutorial-body {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.tutorial-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+@media (max-width: 720px) {
+  .home-tpl-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .home-tpl-art {
+    height: 64px;
+  }
+
+  .asset-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

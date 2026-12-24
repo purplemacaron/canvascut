@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
   Film,
+  HelpCircle,
   Maximize2,
   Menu,
   MonitorDown,
@@ -11,15 +12,17 @@ import {
   SlidersHorizontal,
   Sun,
   Undo2,
+  Upload,
 } from 'lucide-react';
 import { formatShortcut } from '../data/shortcuts';
 import { t } from '../i18n/translations';
 import { engine, useStudioStore } from '../store/useStudioStore';
+import { isDrawableLayer } from '../types/document';
 import type { CanvasSmoothingMode, StudioPreset } from '../types/tools';
 import { REPO_URL } from '../utils/pwaInstall';
 import { GitHubIcon } from './GitHubIcon';
 
-type MenuKey = 'file' | 'edit' | 'layer' | 'filter' | 'view';
+type MenuKey = 'file' | 'edit' | 'layer' | 'filter' | 'view' | 'upload';
 
 interface MenuEntry {
   label: string;
@@ -28,6 +31,9 @@ interface MenuEntry {
   sep?: boolean;
   onClick?: () => void;
 }
+
+const WIDE_ACCEPT =
+  'image/*,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.avif,.psd,.ccut,.json,.ttf,.otf,.woff,.woff2';
 
 export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) => {
   const doc = useStudioStore((s) => s.doc);
@@ -60,16 +66,26 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
   const setMobileSheet = useStudioStore((s) => s.setMobileSheet);
   const requestFitView = useStudioStore((s) => s.requestFitView);
   const updateRulers = useStudioStore((s) => s.updateRulers);
-  const importImageFile = useStudioStore((s) => s.importImageFile);
+  const importFiles = useStudioStore((s) => s.importFiles);
+  const startTutorial = useStudioStore((s) => s.startTutorial);
+  const rasterizeLayer = useStudioStore((s) => s.rasterizeLayer);
+  const selectLayerAlpha = useStudioStore((s) => s.selectLayerAlpha);
+  const flipLayer = useStudioStore((s) => s.flipLayer);
+  const rotateLayer90 = useStudioStore((s) => s.rotateLayer90);
 
   const [openMenu, setOpenMenu] = useState<MenuKey | null>(null);
   const menuBarRef = useRef<HTMLDivElement>(null);
-  const imageInputRef = useRef<HTMLInputElement>(null);
+  const uploadAnchorRef = useRef<HTMLDivElement>(null);
+  const newLayerInputRef = useRef<HTMLInputElement>(null);
+  const activeLayerInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!openMenu) return;
     const onDown = (e: MouseEvent) => {
-      if (!menuBarRef.current?.contains(e.target as Node)) setOpenMenu(null);
+      const target = e.target as Node;
+      if (!menuBarRef.current?.contains(target) && !uploadAnchorRef.current?.contains(target)) {
+        setOpenMenu(null);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpenMenu(null);
@@ -88,6 +104,7 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
 
   const st = useStudioStore.getState();
   const activeLayer = doc.layers.find((l) => l.id === st.activeLayerId);
+  const guides = doc.rulers.guides ?? { ruleOfThirds: false, centerCross: false, safeMargin: false };
 
   const cycleSmoothing = () => {
     const order: CanvasSmoothingMode[] = ['auto', 'smooth', 'crisp'];
@@ -169,13 +186,15 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
         ? t(lang, 'smoothOn')
         : t(lang, 'smoothOff');
 
-  const menus: Record<MenuKey, { title: string; items: MenuEntry[] }> = {
+  const menus: Record<Exclude<MenuKey, 'upload'>, { title: string; items: MenuEntry[] }> = {
     file: {
       title: lang === 'ko' ? '파일' : 'File',
       items: [
         { label: lang === 'ko' ? '시작 화면 (내 캔버스)...' : 'Start Screen (Canvases)...', shortcut: formatShortcut(shortcuts['file:open']), onClick: () => void st.goHome() },
         { label: lang === 'ko' ? '새 문서...' : 'New...', onClick: () => setActiveModal('gallery') },
-        { label: lang === 'ko' ? '이미지 가져오기...' : 'Import Image...', onClick: () => imageInputRef.current?.click() },
+        { sep: true, label: '' },
+        { label: lang === 'ko' ? '새 레이어로 파일 업로드...' : 'Upload as New Layer...', onClick: () => newLayerInputRef.current?.click() },
+        { label: lang === 'ko' ? '현재 레이어에 파일 업로드...' : 'Upload to Current Layer...', onClick: () => activeLayerInputRef.current?.click() },
         { label: lang === 'ko' ? '예제 파일 열기' : 'Open Sample', onClick: () => st.loadShowcase() },
         { sep: true, label: '' },
         { label: lang === 'ko' ? '캔버스 크기 조정...' : 'Resize Canvas...', shortcut: formatShortcut(shortcuts['canvas:resize']), onClick: () => setActiveModal('resize') },
@@ -216,6 +235,12 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
         { label: lang === 'ko' ? '보정 레이어...' : 'Adjustment Layer...', onClick: () => setActiveModal('filter') },
         { label: lang === 'ko' ? '집중선' : 'Speedlines', onClick: () => st.addLayer('speedline') },
         { sep: true, label: '' },
+        { label: lang === 'ko' ? '래스터화 (합성)' : 'Rasterize Layer', disabled: !isDrawableLayer(activeLayer), onClick: () => activeLayer && rasterizeLayer(activeLayer.id) },
+        { label: lang === 'ko' ? '투명도 선택 영역' : 'Select Alpha', disabled: !isDrawableLayer(activeLayer), onClick: () => activeLayer && selectLayerAlpha(activeLayer.id) },
+        { label: lang === 'ko' ? '좌우 반전' : 'Flip Horizontal', disabled: !isDrawableLayer(activeLayer), onClick: () => activeLayer && flipLayer(activeLayer.id, 'h') },
+        { label: lang === 'ko' ? '상하 반전' : 'Flip Vertical', disabled: !isDrawableLayer(activeLayer), onClick: () => activeLayer && flipLayer(activeLayer.id, 'v') },
+        { label: lang === 'ko' ? '90° 회전' : 'Rotate 90° CW', disabled: !isDrawableLayer(activeLayer), onClick: () => activeLayer && rotateLayer90(activeLayer.id, true) },
+        { sep: true, label: '' },
         { label: t(lang, 'duplicate'), disabled: !activeLayer, onClick: () => activeLayer && st.duplicateLayer(activeLayer.id) },
         { label: t(lang, 'mergeDown'), disabled: !activeLayer, onClick: () => activeLayer && st.mergeLayerDown(activeLayer.id) },
         { label: t(lang, 'mergeVisible'), onClick: () => st.mergeVisibleLayers() },
@@ -238,12 +263,21 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
         { label: `${t(lang, 'referenceWindow')}${showReferenceWindow ? ' ✓' : ''}`, shortcut: formatShortcut(shortcuts['view:reference']), onClick: () => setShowReferenceWindow(!showReferenceWindow) },
         { label: `${t(lang, 'stylusOnly')}${stylusOnly ? ' ✓' : ''}`, onClick: () => setStylusOnly(!stylusOnly) },
         { sep: true, label: '' },
+        {
+          label: `${lang === 'ko' ? '삼분할 구도 가이드' : 'Rule of Thirds Guide'}${guides.ruleOfThirds ? ' ✓' : ''}`,
+          onClick: () => updateRulers((r) => ({ ...r, guides: { ...(r.guides ?? { ruleOfThirds: false, centerCross: false, safeMargin: false }), ruleOfThirds: !(r.guides?.ruleOfThirds) } })),
+        },
+        {
+          label: `${lang === 'ko' ? '중앙 십자 가이드' : 'Center Cross Guide'}${guides.centerCross ? ' ✓' : ''}`,
+          onClick: () => updateRulers((r) => ({ ...r, guides: { ...(r.guides ?? { ruleOfThirds: false, centerCross: false, safeMargin: false }), centerCross: !(r.guides?.centerCross) } })),
+        },
         { label: t(lang, 'symmetry'), onClick: () => updateRulers((r) => ({ ...r, symmetry: { ...r.symmetry, mode: r.symmetry.mode === 'none' ? 'vertical' : 'none' } })) },
         { label: t(lang, 'perspective'), onClick: () => updateRulers((r) => ({ ...r, perspective: { ...r.perspective, mode: r.perspective.mode === 'none' ? '2pt' : 'none' } })) },
         { label: t(lang, 'grid'), onClick: () => updateRulers((r) => ({ ...r, grid: { ...r.grid, enabled: !r.grid.enabled } })) },
         { label: t(lang, 'cmykProof'), onClick: () => st.toggleCMYKProof() },
         { label: t(lang, 'timeline'), shortcut: formatShortcut(shortcuts['view:timeline']), onClick: () => setShowTimeline(!showTimeline) },
         { sep: true, label: '' },
+        { label: lang === 'ko' ? '사용 가이드 보기' : 'Show Tutorial', onClick: () => startTutorial() },
         { label: lang === 'ko' ? '언어 전환 (한국어 / EN)' : 'Language (KO / EN)', onClick: toggleLang },
         { label: lang === 'ko' ? '빠른 명령 검색...' : 'Search Commands...', shortcut: formatShortcut(shortcuts['ui:command-palette']), onClick: () => setShowCommandPalette(true) },
       ],
@@ -261,13 +295,24 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
   return (
     <header className="topbar" id="studio-topbar">
       <input
-        ref={imageInputRef}
+        ref={newLayerInputRef}
         type="file"
-        accept="image/*"
+        multiple
+        accept={WIDE_ACCEPT}
         style={{ display: 'none' }}
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) void importImageFile(f);
+          if (e.target.files?.length) void importFiles(e.target.files, { mode: 'new-layer' });
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={activeLayerInputRef}
+        type="file"
+        multiple
+        accept={WIDE_ACCEPT}
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          if (e.target.files?.length) void importFiles(e.target.files, { mode: 'active-layer' });
           e.target.value = '';
         }}
       />
@@ -285,7 +330,7 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
         </button>
 
         <nav className="menu-bar" ref={menuBarRef} aria-label="Main Menu">
-          {(Object.keys(menus) as MenuKey[]).map((key) => {
+          {(Object.keys(menus) as Exclude<MenuKey, 'upload'>[]).map((key) => {
             const m = menus[key];
             const isOpen = openMenu === key;
             return (
@@ -294,7 +339,7 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
                   id={`menu-trigger-${key}`}
                   className={`menu-trigger ${isOpen ? 'open' : ''}`}
                   onClick={() => setOpenMenu(isOpen ? null : key)}
-                  onMouseEnter={() => openMenu && setOpenMenu(key)}
+                  onMouseEnter={() => openMenu && openMenu !== 'upload' && setOpenMenu(key)}
                 >
                   {m.title}
                 </button>
@@ -372,7 +417,7 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
         </div>
       </div>
 
-      {/* Right: Undo/Redo, Filter, Timeline, Theme, Export */}
+      {/* Right: Undo/Redo, Upload, Filter, Timeline, Tutorial, Theme, Export */}
       <div className="topbar-group">
         <button id="btn-undo" className="icon-btn sm" onClick={undo} disabled={!canUndo} title={shortcuts['edit:undo'] ? `${t(lang, 'undo')} (${formatShortcut(shortcuts['edit:undo'])})` : t(lang, 'undo')}>
           <Undo2 size={14} />
@@ -382,6 +427,52 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
         </button>
 
         <div className="divider-v" />
+
+        <div className="menu-anchor" ref={uploadAnchorRef}>
+          <button
+            id="btn-topbar-upload"
+            className={`icon-btn sm ${openMenu === 'upload' ? 'active' : ''}`}
+            title={lang === 'ko' ? '파일 업로드 (새 레이어 / 현재 레이어)' : 'Upload Files'}
+            aria-label="Upload Files"
+            onClick={() => setOpenMenu(openMenu === 'upload' ? null : 'upload')}
+          >
+            <Upload size={14} />
+          </button>
+          {openMenu === 'upload' && (
+            <div className="menu-dropdown menu-dropdown-right" role="menu">
+              <button
+                id="menu-upload-new-layer"
+                className="menu-item"
+                onClick={() => {
+                  setOpenMenu(null);
+                  newLayerInputRef.current?.click();
+                }}
+              >
+                <span>{lang === 'ko' ? '새 레이어로 파일 업로드...' : 'Upload as New Layer...'}</span>
+              </button>
+              <button
+                id="menu-upload-active-layer"
+                className="menu-item"
+                onClick={() => {
+                  setOpenMenu(null);
+                  activeLayerInputRef.current?.click();
+                }}
+              >
+                <span>{lang === 'ko' ? '현재 레이어에 파일 업로드...' : 'Upload to Current Layer...'}</span>
+              </button>
+              <div className="menu-sep" />
+              <button
+                className="menu-item"
+                onClick={() => {
+                  setOpenMenu(null);
+                  newLayerInputRef.current?.click();
+                }}
+              >
+                <span>{lang === 'ko' ? 'PSD / .ccut / 글꼴 열기...' : 'Open PSD / .ccut / Font...'}</span>
+              </button>
+            </div>
+          )}
+        </div>
 
         <button
           id="btn-open-filters"
@@ -398,6 +489,15 @@ export const TopBar: React.FC<{ isMobile?: boolean }> = ({ isMobile = false }) =
           onClick={() => setShowTimeline(!showTimeline)}
         >
           <Film size={14} />
+        </button>
+        <button
+          id="btn-topbar-tutorial"
+          className="icon-btn sm"
+          title={lang === 'ko' ? '사용 가이드' : 'Tutorial'}
+          aria-label="Tutorial"
+          onClick={() => startTutorial()}
+        >
+          <HelpCircle size={14} />
         </button>
         <button id="btn-toggle-theme" className="icon-btn sm" onClick={toggleTheme} title="Dark / Light Theme">
           {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}

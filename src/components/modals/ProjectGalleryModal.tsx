@@ -98,7 +98,18 @@ export const ProjectGalleryModal: React.FC = () => {
                 <button
                   key={p.id}
                   className="preset-card"
-                  onClick={() => useStudioStore.getState().newProject(lang === 'ko' ? p.nameKo : p.nameEn, p.width, p.height, p.dpi, p.backgroundColor)}
+                  onClick={() =>
+                    useStudioStore
+                      .getState()
+                      .newProject(
+                        lang === 'ko' ? p.nameKo : p.nameEn,
+                        p.width,
+                        p.height,
+                        p.dpi,
+                        p.backgroundColor,
+                        p.category === 'animation' ? { animation: true } : undefined
+                      )
+                  }
                 >
                   <span style={{ fontWeight: 600, fontSize: 11.5 }}>{lang === 'ko' ? p.nameKo : p.nameEn}</span>
                   <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>

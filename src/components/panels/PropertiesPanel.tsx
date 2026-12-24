@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -18,6 +18,7 @@ import {
   Square,
   SquareDot,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { CANVAS_FONTS, TEXT_STYLE_PRESETS } from '../../data/typography';
 import { getComicPanelBounds, scaleComicPanel } from '../../engine/TransformEngine';
@@ -38,6 +39,7 @@ export const PropertiesPanel: React.FC = () => {
   const selectedPanelRef = useStudioStore((s) => s.selectedPanelRef);
   const linkComicGutters = useStudioStore((s) => s.linkComicGutters);
   const primaryColor = useStudioStore((s) => s.primaryColor);
+  const customFonts = useStudioStore((s) => s.customFonts);
 
   const updateLayer = useStudioStore((s) => s.updateLayer);
   const addLayer = useStudioStore((s) => s.addLayer);
@@ -64,6 +66,10 @@ export const PropertiesPanel: React.FC = () => {
   const splitComicPanelById = useStudioStore((s) => s.splitComicPanelById);
   const rectifyComicPanel = useStudioStore((s) => s.rectifyComicPanel);
   const applyStyleToAllPanels = useStudioStore((s) => s.applyStyleToAllPanels);
+  const addCustomFontFile = useStudioStore((s) => s.addCustomFontFile);
+
+  const fontInputRef = useRef<HTMLInputElement>(null);
+  const allFonts = [...CANVAS_FONTS, ...customFonts];
 
   const activeLayer = doc.layers.find((l) => l.id === activeLayerId);
   const selectedVector = activeLayer?.vectorObjects?.find((o) => o.id === selectedObjectIds[0]);
@@ -619,24 +625,50 @@ export const PropertiesPanel: React.FC = () => {
                 value={td.text}
                 onChange={(e) => patchText({ text: e.target.value })}
               />
-              <select
-                id="select-prop-text-font"
-                className="select"
-                value={td.fontFamily}
-                onChange={(e) => patchText({ fontFamily: e.target.value }, '글꼴 변경')}
-              >
-                {CANVAS_FONTS.map((f) => (
-                  <option key={f.id} value={f.stack}>{lang === 'ko' ? f.labelKo : f.labelEn}</option>
-                ))}
-                {!CANVAS_FONTS.some((f) => f.stack === td.fontFamily) && (
-                  <option value={td.fontFamily}>{td.fontFamily}</option>
-                )}
-              </select>
+              <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                <select
+                  id="select-prop-text-font"
+                  className="select"
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={td.fontFamily}
+                  onChange={(e) => patchText({ fontFamily: e.target.value }, '글꼴 변경')}
+                >
+                  {allFonts.map((f) => (
+                    <option key={f.id} value={f.stack} style={{ fontFamily: f.stack }}>
+                      {lang === 'ko' ? f.labelKo : f.labelEn}
+                    </option>
+                  ))}
+                  {!allFonts.some((f) => f.stack === td.fontFamily) && (
+                    <option value={td.fontFamily}>{td.fontFamily}</option>
+                  )}
+                </select>
+                <input
+                  ref={fontInputRef}
+                  type="file"
+                  accept=".ttf,.otf,.woff,.woff2"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void addCustomFontFile(f);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  id="btn-upload-font"
+                  className="btn sm"
+                  style={{ height: 24, padding: '0 7px', flexShrink: 0 }}
+                  title={lang === 'ko' ? '로컬 글꼴 파일 추가 (.ttf/.otf/.woff/.woff2)' : 'Upload local font file'}
+                  onClick={() => fontInputRef.current?.click()}
+                >
+                  <Upload size={11} />
+                  <span>{lang === 'ko' ? '글꼴' : 'Font'}</span>
+                </button>
+              </div>
               <input
                 type="text"
                 className="input"
                 placeholder={lang === 'ko' ? '시스템 글꼴 직접 입력 (예: NanumGothic)' : 'Custom font name'}
-                value={CANVAS_FONTS.some((f) => f.stack === td.fontFamily) ? '' : td.fontFamily}
+                value={allFonts.some((f) => f.stack === td.fontFamily) ? '' : td.fontFamily}
                 onChange={(e) => {
                   const v = e.target.value.trim();
                   if (v) patchText({ fontFamily: v });
@@ -1081,6 +1113,34 @@ export const PropertiesPanel: React.FC = () => {
             />
           </div>
         )}
+        <div className="toggle-row">
+          <span>{lang === 'ko' ? '삼분할 구도 가이드' : 'Rule of Thirds'}</span>
+          <input
+            id="toggle-guide-thirds"
+            type="checkbox"
+            checked={Boolean(doc.rulers.guides?.ruleOfThirds)}
+            onChange={(e) =>
+              updateRulers((r) => ({
+                ...r,
+                guides: { ...(r.guides ?? { ruleOfThirds: false, centerCross: false, safeMargin: false }), ruleOfThirds: e.target.checked },
+              }))
+            }
+          />
+        </div>
+        <div className="toggle-row">
+          <span>{lang === 'ko' ? '중앙 십자 가이드' : 'Center Cross'}</span>
+          <input
+            id="toggle-guide-center"
+            type="checkbox"
+            checked={Boolean(doc.rulers.guides?.centerCross)}
+            onChange={(e) =>
+              updateRulers((r) => ({
+                ...r,
+                guides: { ...(r.guides ?? { ruleOfThirds: false, centerCross: false, safeMargin: false }), centerCross: e.target.checked },
+              }))
+            }
+          />
+        </div>
       </div>
     </div>
   );

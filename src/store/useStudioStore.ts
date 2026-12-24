@@ -26,7 +26,9 @@ import {
   resizeImageCanvas,
   type Anchor9,
 } from '../engine/TransformEngine';
-import { DEFAULT_TEXT_STYLE, TEXT_STYLE_PRESETS } from '../data/typography';
+import { DEFAULT_TEXT_STYLE, loadLocalFontFile, TEXT_STYLE_PRESETS, type CanvasFontOption } from '../data/typography';
+import { PREBUILT_BGS } from '../data/prebuiltAssets';
+import { STUDIO_TEMPLATES } from '../data/templates';
 import {
   alignObjects,
   autoLayoutObjects,
@@ -36,7 +38,8 @@ import {
   moveVectorObject,
   performBooleanOp,
 } from '../engine/VectorEngine';
-import { serializeDocument } from '../storage/exporters';
+import { importPSD, parseProjectFile, serializeDocument } from '../storage/exporters';
+import { classifyUploadedFile, decodeImageFile } from '../utils/fileDecode';
 import { loadProjectFromDB, loadSetting, saveProjectToDB, saveSetting } from '../storage/projectDB';
 import {
   createDefaultAnimation,
@@ -168,6 +171,8 @@ export interface StudioState {
   penStrokeDash: StrokeDashKind;
   penStrokeCap: StrokeCapKind;
   textDefaults: Omit<TextLayerData, 'text' | 'x' | 'y'>;
+  customFonts: CanvasFontOption[];
+  tutorialStep: number | null;
   bubbleStyle: BubbleStyle;
   fillTolerance: number;
   fillExpand: number;
@@ -224,6 +229,7 @@ export interface StudioState {
   showMobileSliders: boolean;
   toastMessage: { id: number; text: string } | null;
   activeModal: ActiveModal;
+  exportTab: 'image' | 'vector' | 'anim' | 'timelapse';
   simplePopover: null | 'color' | 'brush' | 'layers';
   saveStatus: 'saved' | 'saving' | 'dirty';
   isPlayingAnimation: boolean;
@@ -249,6 +255,10 @@ export interface StudioState {
   setActiveTool: (tool: ToolId) => void;
   selectBrushPreset: (presetId: string) => void;
   updateBrushSettings: (patch: Partial<BrushSettings>) => void;
+  toggleUniformBrush: () => void;
+  addCustomFontFile: (file: File) => Promise<void>;
+  startTutorial: () => void;
+  setTutorialStep: (step: number | null) => void;
   setLiquifyMode: (mode: LiquifyMode) => void;
   setLiquifyStrength: (s: number) => void;
   setShapeKind: (kind: ShapeCreationKind) => void;
@@ -294,6 +304,8 @@ export interface StudioState {
   setShowMobileSliders: (show: boolean) => void;
   showToast: (text: string) => void;
   setActiveModal: (modal: ActiveModal) => void;
+  setExportTab: (tab: 'image' | 'vector' | 'anim' | 'timelapse') => void;
+  openAnimationExport: () => void;
   setSimplePopover: (pop: null | 'color' | 'brush' | 'layers') => void;
   setHasDrawn: (v: boolean) => void;
   dismissQuickStart: () => void;
@@ -305,7 +317,21 @@ export interface StudioState {
   renameDocument: (name: string) => void;
   setBackgroundColor: (color: string) => void;
   resizeCanvas: (newWidth: number, newHeight: number, mode: 'scale' | 'crop', anchor?: Anchor9) => void;
-  importImageFile: (file: File | Blob, customName?: string) => Promise<void>;
+  importImageFile: (
+    file: File | Blob,
+    customName?: string,
+    options?: { mode?: 'new-layer' | 'active-layer'; targetLayerId?: string; fit?: 'contain' | 'original' }
+  ) => Promise<boolean>;
+  importFiles: (
+    files: FileList | File[],
+    options?: { mode?: 'new-layer' | 'active-layer'; targetLayerId?: string }
+  ) => Promise<void>;
+  rasterizeLayer: (layerId: string) => void;
+  selectLayerAlpha: (layerId: string) => void;
+  flipLayer: (layerId: string, axis: 'h' | 'v') => void;
+  rotateLayer90: (layerId: string, cw?: boolean) => void;
+  strokeActiveSelection: (widthPx?: number) => void;
+  applyBackgroundPreset: (presetId: string) => void;
   toggleCMYKProof: () => void;
   updateRulers: (patch: (r: CanvasCutDocument['rulers']) => CanvasCutDocument['rulers']) => void;
   updateDoc: (updater: (doc: CanvasCutDocument) => CanvasCutDocument, pushHistoryLabel?: string) => void;
@@ -369,8 +395,11 @@ export interface StudioState {
   toggleAnimationPlay: () => void;
   toggleLoop: () => void;
   toggleOnionSkin: () => void;
+  updateOnionSkin: (patch: Partial<CanvasCutDocument['animation']['onionSkin']>) => void;
   addAnimationFrame: () => void;
   duplicateAnimationFrame: () => void;
+  clearAnimationFrame: () => void;
+  moveAnimationFrame: (dir: -1 | 1) => void;
   deleteAnimationFrame: () => void;
   toggleLayerAnimated: (id: string) => void;
 
@@ -378,8 +407,16 @@ export interface StudioState {
   goHome: () => Promise<void>;
   enterStudio: () => void;
   markCurrentProjectDeleted: (id: string) => void;
-  newProject: (name: string, width: number, height: number, dpi: number, bg: string) => void;
+  newProject: (
+    name: string,
+    width: number,
+    height: number,
+    dpi: number,
+    bg: string,
+    options?: { animation?: boolean; fps?: number; frameCount?: number }
+  ) => void;
   loadShowcase: () => void;
+  loadTemplate: (templateId: string) => void;
   loadSerializedProject: (payload: SerializedCanvasCutFile) => Promise<void>;
   loadProjectById: (id: string) => Promise<void>;
   replaceDocument: (doc: CanvasCutDocument) => void;
@@ -420,6 +457,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   penStrokeDash: 'solid',
   penStrokeCap: 'round',
   textDefaults: { ...DEFAULT_TEXT_STYLE },
+  customFonts: [],
+  tutorialStep: null,
   bubbleStyle: 'oval',
   fillTolerance: 28,
   fillExpand: 1,
@@ -472,6 +511,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   showMobileSliders: true,
   toastMessage: null,
   activeModal: null,
+  exportTab: 'image',
   simplePopover: null,
   saveStatus: 'saved',
   isPlayingAnimation: false,
@@ -589,6 +629,74 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   updateBrushSettings: (patch) =>
     set((s) => ({ brushSettings: { ...s.brushSettings, ...patch } })),
+
+  toggleUniformBrush: () => {
+    const { brushSettings, brushPresetId, lang, showToast } = get();
+    const isUniform =
+      !brushSettings.pressureSize &&
+      !brushSettings.pressureOpacity &&
+      brushSettings.taper === 0 &&
+      brushSettings.scatter === 0 &&
+      Math.abs(brushSettings.aspectRatio - 1) < 0.01;
+    if (isUniform) {
+      const p = getBrushPreset(brushPresetId).settings;
+      const presetIsUniform = !p.pressureSize && !p.pressureOpacity && p.taper === 0;
+      set({
+        brushSettings: {
+          ...brushSettings,
+          pressureSize: presetIsUniform ? true : p.pressureSize,
+          pressureOpacity: presetIsUniform ? false : p.pressureOpacity,
+          taper: presetIsUniform ? 0.4 : p.taper,
+          scatter: p.scatter,
+          aspectRatio: p.aspectRatio,
+          angle: p.angle,
+        },
+      });
+      showToast(lang === 'ko' ? '필압 · 테이퍼 켜짐' : 'Pressure & taper ON');
+    } else {
+      set({
+        brushSettings: {
+          ...brushSettings,
+          pressureSize: false,
+          pressureOpacity: false,
+          taper: 0,
+          scatter: 0,
+          aspectRatio: 1,
+          angle: 0,
+        },
+      });
+      showToast(lang === 'ko' ? '일정한 굵기(모노라인) 켜짐' : 'Uniform stroke ON');
+    }
+  },
+
+  addCustomFontFile: async (file) => {
+    const { lang, showToast, activeLayerId, doc } = get();
+    try {
+      const font = await loadLocalFontFile(file);
+      const active = doc.layers.find((l) => l.id === activeLayerId);
+      set((s) => ({
+        customFonts: [...s.customFonts.filter((f) => f.stack !== font.stack), font],
+        textDefaults: { ...s.textDefaults, fontFamily: font.stack },
+      }));
+      if (active?.textData) {
+        get().updateLayer(active.id, { textData: { ...active.textData, fontFamily: font.stack } }, '글꼴 변경');
+      }
+      showToast(lang === 'ko' ? `글꼴 "${font.labelKo}" 추가됨` : `Added font "${font.labelEn}"`);
+    } catch {
+      showToast(lang === 'ko' ? '글꼴 파일 로드 실패 (.ttf/.otf/.woff2)' : 'Failed to load font file');
+    }
+  },
+
+  startTutorial: () =>
+    set({
+      viewMode: 'studio',
+      hasOpenedProject: true,
+      activeModal: null,
+      mobileSheet: null,
+      tutorialStep: 0,
+    }),
+
+  setTutorialStep: (step) => set({ tutorialStep: step }),
 
   setLiquifyMode: (liquifyMode) => set({ liquifyMode }),
   setLiquifyStrength: (liquifyStrength) => set({ liquifyStrength }),
@@ -788,6 +896,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }, 1600);
   },
   setActiveModal: (activeModal) => set({ activeModal }),
+  setExportTab: (exportTab) => set({ exportTab }),
+  openAnimationExport: () => set({ exportTab: 'anim', activeModal: 'export' }),
   setSimplePopover: (simplePopover) => set({ simplePopover }),
   setHasDrawn: (hasDrawn) => set({ hasDrawn }),
   dismissQuickStart: () => set({ dismissedQuickStart: true }),
@@ -999,29 +1109,71 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     scheduleAutosave(get);
   },
 
-  importImageFile: async (file, customName) => {
-    const url = URL.createObjectURL(file);
+  importImageFile: async (file, customName, options) => {
+    const mode = options?.mode ?? 'new-layer';
+    const fit = options?.fit ?? 'contain';
+    const { lang, showToast } = get();
     try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('Failed to load image'));
-        el.src = url;
-      });
-      const { doc } = get();
+      const img = await decodeImageFile(file);
+      const { doc, activeLayerId } = get();
       const rawName = customName || (file instanceof File ? file.name.replace(/\.[^.]+$/, '') : '이미지');
+      const iw = Math.max(1, img.naturalWidth || img.width || 800);
+      const ih = Math.max(1, img.naturalHeight || img.height || 600);
+      const scale =
+        fit === 'original'
+          ? 1
+          : Math.min(1, (doc.width * 0.88) / iw, (doc.height * 0.88) / ih);
+      const dw = Math.max(1, Math.round(iw * scale));
+      const dh = Math.max(1, Math.round(ih * scale));
+      const dx = Math.round((doc.width - dw) / 2);
+      const dy = Math.round((doc.height - dh) / 2);
+
+      if (mode === 'active-layer') {
+        const targetId = options?.targetLayerId ?? activeLayerId;
+        const targetLayer = doc.layers.find((l) => l.id === targetId);
+        if (!targetLayer || !isDrawableLayer(targetLayer)) {
+          showToast(lang === 'ko' ? '이미지를 넣을 수 없는 레이어입니다' : 'Cannot upload onto this layer');
+          return false;
+        }
+        if (targetLayer.locked) {
+          showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
+          return false;
+        }
+        const key = engine.buffers.getBufferKey(targetLayer.id, targetLayer.isAnimated, doc.animation.currentFrame, false);
+        const buf = engine.buffers.getOrCreate(key, doc.width, doc.height);
+        const ctx = buf.getContext('2d');
+        if (!ctx) return false;
+        const before = ctx.getImageData(0, 0, buf.width, buf.height);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, dx, dy, dw, dh);
+        const after = ctx.getImageData(0, 0, buf.width, buf.height);
+        get().pushRasterHistory('현재 레이어에 이미지 업로드', key, { x: 0, y: 0, w: buf.width, h: buf.height }, before, after);
+        set((s) => ({
+          activeLayerId: targetLayer.id,
+          renderVersion: s.renderVersion + 1,
+          hasDrawn: true,
+          saveStatus: 'dirty',
+        }));
+        scheduleAutosave(get);
+        showToast(
+          lang === 'ko'
+            ? `"${rawName}" → "${targetLayer.name}"에 업로드됨`
+            : `Uploaded "${rawName}" onto "${targetLayer.name}"`
+        );
+        return true;
+      }
+
       const layer = get().addLayer('raster', rawName || '이미지');
       const buf = engine.buffers.getOrCreate(layer.id, doc.width, doc.height);
       const ctx = buf.getContext('2d');
       if (ctx) {
-        const scale = Math.min(1, (doc.width * 0.85) / Math.max(1, img.width), (doc.height * 0.85) / Math.max(1, img.height));
-        const dw = Math.max(1, img.width * scale);
-        const dh = Math.max(1, img.height * scale);
-        const dx = (doc.width - dw) / 2;
-        const dy = (doc.height - dh) / 2;
+        const before = ctx.getImageData(0, 0, buf.width, buf.height);
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, dx, dy, dw, dh);
+        const after = ctx.getImageData(0, 0, buf.width, buf.height);
+        get().pushRasterHistory('새 레이어로 이미지 업로드', layer.id, { x: 0, y: 0, w: buf.width, h: buf.height }, before, after);
       }
       set((s) => ({
         activeTool: 'vector-select',
@@ -1032,9 +1184,232 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         saveStatus: 'dirty',
       }));
       scheduleAutosave(get);
-    } finally {
-      URL.revokeObjectURL(url);
+      showToast(
+        lang === 'ko'
+          ? `"${rawName}" 새 레이어로 업로드됨`
+          : `Uploaded "${rawName}" as new layer`
+      );
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : lang === 'ko' ? '이미지 업로드 실패' : 'Image upload failed';
+      showToast(msg);
+      return false;
     }
+  },
+
+  importFiles: async (files, options) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    const { lang, showToast } = get();
+    for (const file of list) {
+      const kind = classifyUploadedFile(file);
+      try {
+        if (kind === 'image') {
+          await get().importImageFile(file, undefined, options);
+        } else if (kind === 'psd') {
+          const psdDoc = await importPSD(file, engine.buffers);
+          get().replaceDocument(psdDoc);
+          showToast(lang === 'ko' ? `PSD "${file.name}" 열림` : `Opened PSD "${file.name}"`);
+        } else if (kind === 'ccut') {
+          const parsed = await parseProjectFile(file);
+          await get().loadSerializedProject(parsed);
+          showToast(lang === 'ko' ? `프로젝트 "${file.name}" 열림` : `Opened "${file.name}"`);
+        } else if (kind === 'font') {
+          await get().addCustomFontFile(file);
+        } else {
+          showToast(
+            lang === 'ko'
+              ? `지원하지 않는 파일 형식: ${file.name}`
+              : `Unsupported file: ${file.name}`
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : lang === 'ko' ? '파일 열기 실패' : 'Failed to open file';
+        showToast(msg);
+      }
+    }
+  },
+
+  rasterizeLayer: (layerId) => {
+    const { doc, lang, showToast } = get();
+    const layer = doc.layers.find((l) => l.id === layerId);
+    if (!layer || !isDrawableLayer(layer)) return;
+    if (layer.locked) {
+      showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
+      return;
+    }
+    const layersBefore = structuredClone(doc.layers);
+    const singleDoc: CanvasCutDocument = {
+      ...doc,
+      backgroundColor: 'transparent',
+      layers: [layer],
+    };
+    const rendered = engine.compositor.render(singleDoc, { transparentBg: true, includeChecker: false });
+    const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
+    const buf = engine.buffers.getOrCreate(key, doc.width, doc.height);
+    const ctx = buf.getContext('2d');
+    if (ctx) {
+      const before = ctx.getImageData(0, 0, buf.width, buf.height);
+      ctx.clearRect(0, 0, buf.width, buf.height);
+      ctx.drawImage(rendered, 0, 0);
+      const after = ctx.getImageData(0, 0, buf.width, buf.height);
+      get().pushRasterHistory('레이어 래스터화', key, { x: 0, y: 0, w: buf.width, h: buf.height }, before, after);
+    }
+    set((s) => ({
+      doc: {
+        ...s.doc,
+        layers: s.doc.layers.map((l) =>
+          l.id === layerId
+            ? {
+                ...l,
+                type: 'raster',
+                vectorObjects: undefined,
+                textData: undefined,
+                comicPanels: undefined,
+                comicBubbles: undefined,
+                speedlineData: undefined,
+              }
+            : l
+        ),
+        updatedAt: Date.now(),
+      },
+      selectedObjectIds: [],
+      selectedBubbleId: null,
+      selectedPanelRef: null,
+      renderVersion: s.renderVersion + 1,
+      saveStatus: 'dirty',
+    }));
+    get().pushDocHistory('레이어 래스터화', layersBefore);
+    scheduleAutosave(get);
+    showToast(lang === 'ko' ? `"${layer.name}" 래스터화 완료` : `Rasterized "${layer.name}"`);
+  },
+
+  selectLayerAlpha: (layerId) => {
+    const { doc, lang, showToast } = get();
+    const layer = doc.layers.find((l) => l.id === layerId);
+    if (!layer || !isDrawableLayer(layer)) return;
+    const singleDoc: CanvasCutDocument = { ...doc, backgroundColor: 'transparent', layers: [layer] };
+    const rendered = engine.compositor.render(singleDoc, { transparentBg: true, includeChecker: false });
+    const ok = engine.selection.selectFromCanvasAlpha(rendered, 16);
+    get().bumpRender();
+    showToast(
+      ok
+        ? (lang === 'ko' ? '레이어 투명도 영역 선택됨' : 'Selected layer alpha')
+        : (lang === 'ko' ? '선택할 픽셀이 없습니다' : 'No opaque pixels to select')
+    );
+  },
+
+  flipLayer: (layerId, axis) => {
+    const { doc, lang, showToast } = get();
+    const layer = doc.layers.find((l) => l.id === layerId);
+    if (!layer || !isDrawableLayer(layer) || layer.locked) return;
+    const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
+    const buf = engine.buffers.get(key);
+    if (!buf) {
+      showToast(lang === 'ko' ? '반전할 래스터 내용이 없습니다' : 'No raster content to flip');
+      return;
+    }
+    const ctx = buf.getContext('2d');
+    if (!ctx) return;
+    const before = ctx.getImageData(0, 0, buf.width, buf.height);
+    const tmp = document.createElement('canvas');
+    tmp.width = buf.width;
+    tmp.height = buf.height;
+    tmp.getContext('2d')?.drawImage(buf, 0, 0);
+    ctx.clearRect(0, 0, buf.width, buf.height);
+    ctx.save();
+    if (axis === 'h') {
+      ctx.translate(buf.width, 0);
+      ctx.scale(-1, 1);
+    } else {
+      ctx.translate(0, buf.height);
+      ctx.scale(1, -1);
+    }
+    ctx.drawImage(tmp, 0, 0);
+    ctx.restore();
+    const after = ctx.getImageData(0, 0, buf.width, buf.height);
+    get().pushRasterHistory(axis === 'h' ? '레이어 좌우 반전' : '레이어 상하 반전', key, { x: 0, y: 0, w: buf.width, h: buf.height }, before, after);
+    set((s) => ({ renderVersion: s.renderVersion + 1, saveStatus: 'dirty' }));
+    scheduleAutosave(get);
+    showToast(axis === 'h' ? (lang === 'ko' ? '좌우 반전 완료' : 'Flipped horizontally') : (lang === 'ko' ? '상하 반전 완료' : 'Flipped vertically'));
+  },
+
+  rotateLayer90: (layerId, cw = true) => {
+    const { doc, lang, showToast } = get();
+    const layer = doc.layers.find((l) => l.id === layerId);
+    if (!layer || !isDrawableLayer(layer) || layer.locked) return;
+    const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
+    const buf = engine.buffers.get(key);
+    if (!buf) {
+      showToast(lang === 'ko' ? '회전할 래스터 내용이 없습니다' : 'No raster content to rotate');
+      return;
+    }
+    const ctx = buf.getContext('2d');
+    if (!ctx) return;
+    const bounds = getRasterContentBounds(buf);
+    const cx = bounds ? bounds.x + bounds.width / 2 : buf.width / 2;
+    const cy = bounds ? bounds.y + bounds.height / 2 : buf.height / 2;
+    const before = ctx.getImageData(0, 0, buf.width, buf.height);
+    const tmp = document.createElement('canvas');
+    tmp.width = buf.width;
+    tmp.height = buf.height;
+    tmp.getContext('2d')?.drawImage(buf, 0, 0);
+    ctx.clearRect(0, 0, buf.width, buf.height);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(cw ? Math.PI / 2 : -Math.PI / 2);
+    ctx.translate(-cx, -cy);
+    ctx.drawImage(tmp, 0, 0);
+    ctx.restore();
+    const after = ctx.getImageData(0, 0, buf.width, buf.height);
+    get().pushRasterHistory('레이어 90° 회전', key, { x: 0, y: 0, w: buf.width, h: buf.height }, before, after);
+    set((s) => ({ renderVersion: s.renderVersion + 1, saveStatus: 'dirty' }));
+    scheduleAutosave(get);
+    showToast(lang === 'ko' ? '90° 회전 완료' : 'Rotated 90°');
+  },
+
+  strokeActiveSelection: (widthPx = 3) => {
+    const { doc, activeLayerId, primaryColor, lang, showToast } = get();
+    if (!engine.selection.active) {
+      showToast(lang === 'ko' ? '활성화된 선택 영역이 없습니다' : 'No active selection');
+      return;
+    }
+    const layer = doc.layers.find((l) => l.id === activeLayerId);
+    if (!layer || !isDrawableLayer(layer) || layer.locked) return;
+    const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
+    const buf = engine.buffers.getOrCreate(key, doc.width, doc.height);
+    const ctx = buf.getContext('2d');
+    if (!ctx) return;
+    const before = ctx.getImageData(0, 0, buf.width, buf.height);
+    const ok = engine.selection.strokeSelection(buf, primaryColor, widthPx);
+    if (ok) {
+      const after = ctx.getImageData(0, 0, buf.width, buf.height);
+      get().pushRasterHistory('선택 영역 테두리', key, { x: 0, y: 0, w: buf.width, h: buf.height }, before, after);
+      set((s) => ({ renderVersion: s.renderVersion + 1, hasDrawn: true, saveStatus: 'dirty' }));
+      scheduleAutosave(get);
+      showToast(lang === 'ko' ? '선택 테두리를 그렸습니다' : 'Stroked selection');
+    }
+  },
+
+  applyBackgroundPreset: (presetId) => {
+    const preset = PREBUILT_BGS.find((b) => b.id === presetId);
+    if (!preset) return;
+    const { doc, lang, showToast } = get();
+    const layersBefore = structuredClone(doc.layers);
+    const layer = createLayer('raster', lang === 'ko' ? preset.nameKo : preset.nameEn);
+    const buf = engine.buffers.getOrCreate(layer.id, doc.width, doc.height);
+    const ctx = buf.getContext('2d');
+    if (ctx) preset.paint(ctx, doc.width, doc.height);
+    set((s) => ({
+      doc: { ...s.doc, layers: [layer, ...s.doc.layers], updatedAt: Date.now() },
+      activeLayerId: layer.id,
+      renderVersion: s.renderVersion + 1,
+      hasDrawn: true,
+      saveStatus: 'dirty',
+    }));
+    get().pushDocHistory('배경 프리셋 추가', layersBefore);
+    scheduleAutosave(get);
+    showToast(lang === 'ko' ? `"${preset.nameKo}" 배경 적용됨` : `Applied "${preset.nameEn}"`);
   },
 
   toggleCMYKProof: () =>
@@ -1226,8 +1601,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
 
     const layer = createLayer(type, name || defaultName, overrides);
+    if (
+      isDrawableLayer(layer) &&
+      (doc.animation.enabled || get().showTimeline) &&
+      extra.isAnimated === undefined
+    ) {
+      layer.isAnimated = true;
+    }
     if (isDrawableLayer(layer)) {
-      engine.buffers.getOrCreate(layer.id, doc.width, doc.height);
+      const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
+      engine.buffers.getOrCreate(key, doc.width, doc.height);
     }
 
     get().updateDoc((d) => ({ ...d, layers: [...d.layers, layer] }), `레이어 추가: ${layer.name}`);
@@ -1285,15 +1668,34 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const lower = doc.layers[idx - 1];
     if (upper.type === 'folder' || lower.type === 'folder') return;
 
-    const merged = createLayer('raster', lower.name, { visible: true, opacity: 1, blendMode: 'source-over' });
+    const isAnimMerge = Boolean(upper.isAnimated || lower.isAnimated);
+    const merged = createLayer('raster', lower.name, {
+      visible: true,
+      opacity: 1,
+      blendMode: 'source-over',
+      isAnimated: isAnimMerge,
+    });
     const singleDoc: CanvasCutDocument = {
       ...doc,
       backgroundColor: 'transparent',
       layers: [lower, upper],
     };
-    const rendered = engine.compositor.render(singleDoc, { transparentBg: true, includeChecker: false });
-    const buf = engine.buffers.getOrCreate(merged.id, doc.width, doc.height);
-    buf.getContext('2d')?.drawImage(rendered, 0, 0);
+    if (isAnimMerge) {
+      for (let f = 0; f < doc.animation.frameCount; f++) {
+        const rendered = engine.compositor.render(singleDoc, {
+          frameOverride: f,
+          transparentBg: true,
+          includeChecker: false,
+          showOnionSkin: false,
+        });
+        const buf = engine.buffers.getOrCreate(`${merged.id}:${f}`, doc.width, doc.height);
+        buf.getContext('2d')?.drawImage(rendered, 0, 0);
+      }
+    } else {
+      const rendered = engine.compositor.render(singleDoc, { transparentBg: true, includeChecker: false, showOnionSkin: false });
+      const buf = engine.buffers.getOrCreate(merged.id, doc.width, doc.height);
+      buf.getContext('2d')?.drawImage(rendered, 0, 0);
+    }
 
     const layers = [...doc.layers];
     layers.splice(idx - 1, 2, merged);
@@ -1305,17 +1707,30 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const { doc, lang, showToast } = get();
     const visible = doc.layers.filter((l) => l.visible && l.type !== 'folder');
     if (visible.length === 0) return;
+    const isAnimMerge = visible.some((l) => l.isAnimated);
     const merged = createLayer('raster', lang === 'ko' ? '표시 병합 레이어' : 'Merged Visible', {
       visible: true,
       opacity: 1,
       blendMode: 'source-over',
+      isAnimated: isAnimMerge,
     });
-    const rendered = engine.compositor.render(
-      { ...doc, backgroundColor: 'transparent' },
-      { transparentBg: true, includeChecker: false, showOnionSkin: false }
-    );
-    const buf = engine.buffers.getOrCreate(merged.id, doc.width, doc.height);
-    buf.getContext('2d')?.drawImage(rendered, 0, 0);
+    if (isAnimMerge) {
+      for (let f = 0; f < doc.animation.frameCount; f++) {
+        const rendered = engine.compositor.render(
+          { ...doc, backgroundColor: 'transparent' },
+          { frameOverride: f, transparentBg: true, includeChecker: false, showOnionSkin: false }
+        );
+        const buf = engine.buffers.getOrCreate(`${merged.id}:${f}`, doc.width, doc.height);
+        buf.getContext('2d')?.drawImage(rendered, 0, 0);
+      }
+    } else {
+      const rendered = engine.compositor.render(
+        { ...doc, backgroundColor: 'transparent' },
+        { transparentBg: true, includeChecker: false, showOnionSkin: false }
+      );
+      const buf = engine.buffers.getOrCreate(merged.id, doc.width, doc.height);
+      buf.getContext('2d')?.drawImage(rendered, 0, 0);
+    }
     get().updateDoc((d) => ({ ...d, layers: [...d.layers, merged] }), '표시 레이어 병합');
     set({ activeLayerId: merged.id, editingMaskLayerId: null });
     showToast(lang === 'ko' ? '표시 레이어를 병합했습니다' : 'Merged visible layers');
@@ -1419,7 +1834,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
     if (clip.kind === 'raster' && clip.canvas) {
       const layer = get().addLayer('raster');
-      const buf = engine.buffers.getOrCreate(layer.id, doc.width, doc.height);
+      const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
+      const buf = engine.buffers.getOrCreate(key, doc.width, doc.height);
       const px = Math.min(doc.width - 20, Math.max(0, (clip.x ?? 0) + 20));
       const py = Math.min(doc.height - 20, Math.max(0, (clip.y ?? 0) + 20));
       buf.getContext('2d')?.drawImage(clip.canvas, px, py);
@@ -1907,7 +2323,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       doc: { ...s.doc, animation: { ...s.doc.animation, fps: Math.max(1, Math.min(30, fps)) } },
     })),
 
-  toggleAnimationPlay: () => set((s) => ({ isPlayingAnimation: !s.isPlayingAnimation })),
+  toggleAnimationPlay: () => {
+    const { doc, isPlayingAnimation } = get();
+    if (!isPlayingAnimation && doc.animation.frameCount <= 1) return;
+    set((s) => ({
+      isPlayingAnimation: !s.isPlayingAnimation,
+      renderVersion: s.renderVersion + 1,
+    }));
+  },
   toggleLoop: () =>
     set((s) => ({ doc: { ...s.doc, animation: { ...s.doc.animation, loop: !s.doc.animation.loop } } })),
   toggleOnionSkin: () =>
@@ -1921,30 +2344,168 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       },
       renderVersion: s.renderVersion + 1,
     })),
+  updateOnionSkin: (patch) =>
+    set((s) => ({
+      doc: {
+        ...s.doc,
+        animation: {
+          ...s.doc.animation,
+          onionSkin: { ...s.doc.animation.onionSkin, ...patch },
+        },
+      },
+      renderVersion: s.renderVersion + 1,
+    })),
 
-  addAnimationFrame: () =>
-    set((s) => {
-      const nextCount = s.doc.animation.frameCount + 1;
-      const nextFrame = nextCount - 1;
-      return {
-        doc: { ...s.doc, animation: { ...s.doc.animation, enabled: true, frameCount: nextCount, currentFrame: nextFrame } },
-        renderVersion: s.renderVersion + 1,
-      };
-    }),
+  addAnimationFrame: () => {
+    const s = get();
+    const cur = s.doc.animation.currentFrame;
+    const count = s.doc.animation.frameCount;
+    const insertIdx = Math.min(count, cur + 1);
+    let layers = s.doc.layers;
 
-  duplicateAnimationFrame: () => {
-    const { doc } = get();
-    const cur = doc.animation.currentFrame;
-    const nextIdx = doc.animation.frameCount;
-    for (const l of doc.layers) {
-      if (l.isAnimated && isDrawableLayer(l)) {
-        engine.buffers.duplicateKey(`${l.id}:${cur}`, `${l.id}:${nextIdx}`);
+    if (!layers.some((l) => l.isAnimated && isDrawableLayer(l))) {
+      const target =
+        layers.find((l) => l.id === s.activeLayerId && isDrawableLayer(l)) ??
+        [...layers].reverse().find((l) => isDrawableLayer(l));
+      if (target) {
+        if (engine.buffers.has(target.id)) {
+          engine.buffers.duplicateKey(target.id, `${target.id}:${cur}`);
+        }
+        layers = layers.map((l) => (l.id === target.id ? { ...l, isAnimated: true } : l));
       }
     }
-    set((s) => ({
-      doc: { ...s.doc, animation: { ...s.doc.animation, frameCount: nextIdx + 1, currentFrame: nextIdx } },
-      renderVersion: s.renderVersion + 1,
+
+    for (const l of layers) {
+      if (!l.isAnimated || !isDrawableLayer(l)) continue;
+      for (let f = count - 1; f >= insertIdx; f--) {
+        if (engine.buffers.has(`${l.id}:${f}`)) {
+          engine.buffers.duplicateKey(`${l.id}:${f}`, `${l.id}:${f + 1}`);
+        } else {
+          engine.buffers.delete(`${l.id}:${f + 1}`);
+        }
+      }
+      engine.buffers.delete(`${l.id}:${insertIdx}`);
+    }
+
+    set((prev) => ({
+      isPlayingAnimation: false,
+      doc: {
+        ...prev.doc,
+        layers,
+        animation: {
+          ...prev.doc.animation,
+          enabled: true,
+          frameCount: count + 1,
+          currentFrame: insertIdx,
+        },
+      },
+      renderVersion: prev.renderVersion + 1,
+      saveStatus: 'dirty',
     }));
+  },
+
+  duplicateAnimationFrame: () => {
+    const s = get();
+    const cur = s.doc.animation.currentFrame;
+    const count = s.doc.animation.frameCount;
+    const insertIdx = Math.min(count, cur + 1);
+    let layers = s.doc.layers;
+
+    if (!layers.some((l) => l.isAnimated && isDrawableLayer(l))) {
+      const target =
+        layers.find((l) => l.id === s.activeLayerId && isDrawableLayer(l)) ??
+        [...layers].reverse().find((l) => isDrawableLayer(l));
+      if (target) {
+        if (engine.buffers.has(target.id)) {
+          engine.buffers.duplicateKey(target.id, `${target.id}:${cur}`);
+        }
+        layers = layers.map((l) => (l.id === target.id ? { ...l, isAnimated: true } : l));
+      }
+    }
+
+    for (const l of layers) {
+      if (!l.isAnimated || !isDrawableLayer(l)) continue;
+      for (let f = count - 1; f >= insertIdx; f--) {
+        if (engine.buffers.has(`${l.id}:${f}`)) {
+          engine.buffers.duplicateKey(`${l.id}:${f}`, `${l.id}:${f + 1}`);
+        } else {
+          engine.buffers.delete(`${l.id}:${f + 1}`);
+        }
+      }
+      if (engine.buffers.has(`${l.id}:${cur}`)) {
+        engine.buffers.duplicateKey(`${l.id}:${cur}`, `${l.id}:${insertIdx}`);
+      } else {
+        engine.buffers.delete(`${l.id}:${insertIdx}`);
+      }
+    }
+
+    set((prev) => ({
+      isPlayingAnimation: false,
+      doc: {
+        ...prev.doc,
+        layers,
+        animation: {
+          ...prev.doc.animation,
+          enabled: true,
+          frameCount: count + 1,
+          currentFrame: insertIdx,
+        },
+      },
+      renderVersion: prev.renderVersion + 1,
+      saveStatus: 'dirty',
+    }));
+  },
+
+  clearAnimationFrame: () => {
+    const { doc, activeLayerId, lang, showToast } = get();
+    const layer = doc.layers.find((l) => l.id === activeLayerId);
+    if (!isDrawableLayer(layer)) {
+      showToast(lang === 'ko' ? '그리기 가능한 레이어를 선택하세요' : 'Select a drawable layer');
+      return;
+    }
+    if (layer.locked) {
+      showToast(lang === 'ko' ? '잠긴 레이어입니다' : 'Layer is locked');
+      return;
+    }
+    const key = engine.buffers.getBufferKey(layer.id, layer.isAnimated, doc.animation.currentFrame, false);
+    const buf = engine.buffers.getOrCreate(key, doc.width, doc.height);
+    const ctx = buf.getContext('2d');
+    if (!ctx) return;
+    const before = ctx.getImageData(0, 0, buf.width, buf.height);
+    ctx.clearRect(0, 0, buf.width, buf.height);
+    const after = ctx.getImageData(0, 0, buf.width, buf.height);
+    get().pushRasterHistory(
+      lang === 'ko' ? `프레임 ${doc.animation.currentFrame + 1} 비우기` : `Clear Frame ${doc.animation.currentFrame + 1}`,
+      key,
+      { x: 0, y: 0, w: buf.width, h: buf.height },
+      before,
+      after
+    );
+    get().bumpRender();
+  },
+
+  moveAnimationFrame: (dir) => {
+    const { doc, lang, showToast } = get();
+    const cur = doc.animation.currentFrame;
+    const target = cur + dir;
+    if (target < 0 || target >= doc.animation.frameCount) return;
+    for (const l of doc.layers) {
+      if (!l.isAnimated || !isDrawableLayer(l)) continue;
+      const keyA = `${l.id}:${cur}`;
+      const keyB = `${l.id}:${target}`;
+      const bufA = engine.buffers.get(keyA);
+      const bufB = engine.buffers.get(keyB);
+      if (bufA) engine.buffers.set(keyB, bufA);
+      else engine.buffers.delete(keyB);
+      if (bufB) engine.buffers.set(keyA, bufB);
+      else engine.buffers.delete(keyA);
+    }
+    set((s) => ({
+      doc: { ...s.doc, animation: { ...s.doc.animation, currentFrame: target } },
+      renderVersion: s.renderVersion + 1,
+      saveStatus: 'dirty',
+    }));
+    showToast(lang === 'ko' ? `프레임 ${cur + 1} ↔ ${target + 1} 이동` : `Swapped frame ${cur + 1} ↔ ${target + 1}`);
   },
 
   deleteAnimationFrame: () => {
@@ -1955,13 +2516,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     for (const l of doc.layers) {
       if (!l.isAnimated) continue;
       for (let f = cur; f < nextCount; f++) {
-        engine.buffers.duplicateKey(`${l.id}:${f + 1}`, `${l.id}:${f}`);
+        if (engine.buffers.has(`${l.id}:${f + 1}`)) {
+          engine.buffers.duplicateKey(`${l.id}:${f + 1}`, `${l.id}:${f}`);
+        } else {
+          engine.buffers.delete(`${l.id}:${f}`);
+        }
       }
       engine.buffers.delete(`${l.id}:${nextCount}`);
     }
     set((s) => ({
+      isPlayingAnimation: false,
       doc: { ...s.doc, animation: { ...s.doc.animation, frameCount: nextCount, currentFrame: Math.min(cur, nextCount - 1) } },
       renderVersion: s.renderVersion + 1,
+      saveStatus: 'dirty',
     }));
   },
 
@@ -2019,8 +2586,20 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
-  newProject: (name, width, height, dpi, bg) => {
+  newProject: (name, width, height, dpi, bg, options) => {
     const doc = createBlankDocument(name, width, height, dpi, bg);
+    const isAnim = Boolean(options?.animation);
+    if (isAnim) {
+      doc.animation.enabled = true;
+      doc.animation.fps = options?.fps ?? 12;
+      doc.animation.frameCount = options?.frameCount ?? 6;
+      doc.animation.currentFrame = 0;
+      const firstLayer = doc.layers[doc.layers.length - 1];
+      if (firstLayer && isDrawableLayer(firstLayer)) {
+        firstLayer.isAnimated = true;
+        engine.buffers.getOrCreate(`${firstLayer.id}:0`, width, height);
+      }
+    }
     set((s) => ({
       doc,
       activeLayerId: doc.layers[doc.layers.length - 1].id,
@@ -2032,6 +2611,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       hasDrawn: false,
       dismissedQuickStart: false,
       isPlayingAnimation: false,
+      showTimeline: isAnim,
+      studioPreset: isAnim ? 'animation' : 'illustration',
       viewMode: 'studio',
       hasOpenedProject: true,
       activeModal: null,
@@ -2060,6 +2641,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedPanelRef: null,
       hasDrawn: true,
       dismissedQuickStart: true,
+      isPlayingAnimation: false,
       showTimeline: true,
       viewMode: 'studio',
       hasOpenedProject: true,
@@ -2070,6 +2652,39 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       fitTrigger: s.fitTrigger + 1,
     }));
     void get().persistNow(false);
+  },
+
+  loadTemplate: (templateId) => {
+    const tpl = STUDIO_TEMPLATES.find((t) => t.id === templateId);
+    if (!tpl) return;
+    const nextDoc = tpl.build(engine.buffers);
+    engine.selection.resize(nextDoc.width, nextDoc.height);
+    engine.history.clear();
+    engine.timelapse.clear();
+    const isAnim = Boolean(nextDoc.animation.enabled);
+    set((s) => ({
+      doc: nextDoc,
+      activeLayerId: nextDoc.layers[nextDoc.layers.length - 1]?.id ?? '',
+      editingMaskLayerId: null,
+      selectedObjectIds: [],
+      selectedNodeIndex: null,
+      selectedBubbleId: null,
+      selectedPanelRef: null,
+      hasDrawn: true,
+      dismissedQuickStart: true,
+      isPlayingAnimation: false,
+      showTimeline: isAnim,
+      studioPreset: isAnim ? 'animation' : 'illustration',
+      viewMode: 'studio',
+      hasOpenedProject: true,
+      activeModal: null,
+      renderVersion: s.renderVersion + 1,
+      historyVersion: s.historyVersion + 1,
+      fitTrigger: s.fitTrigger + 1,
+      saveStatus: 'dirty',
+    }));
+    void get().persistNow(false);
+    get().showToast(get().lang === 'ko' ? `"${tpl.nameKo}" 템플릿 열림` : `Opened "${tpl.nameEn}"`);
   },
 
   loadSerializedProject: async (payload) => {

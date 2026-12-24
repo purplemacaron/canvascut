@@ -4,6 +4,7 @@ import { CANVAS_PRESETS } from '../../data/canvasPresets';
 import type { Anchor9 } from '../../engine/TransformEngine';
 import { t } from '../../i18n/translations';
 import { useStudioStore } from '../../store/useStudioStore';
+import { NumberField } from '../NumberField';
 
 const ANCHORS: Anchor9[] = ['tl', 'tc', 'tr', 'ml', 'mc', 'mr', 'bl', 'bc', 'br'];
 
@@ -77,22 +78,19 @@ export const CanvasResizeModal: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
             <label className="prop-field" style={{ flex: 1 }}>
               <span>{lang === 'ko' ? '너비 (W · px)' : 'Width (px)'}</span>
-              <input
+              <NumberField
                 id="input-resize-w"
-                type="number"
-                className="input mono"
-                style={{ height: 30, fontSize: 13 }}
+                value={w}
                 min={64}
                 max={6000}
-                value={w}
-                onChange={(e) => handleWidthChange(Number(e.target.value))}
-                onKeyDown={(e) => e.key === 'Enter' && handleApply()}
+                suffix="px"
+                onChange={handleWidthChange}
               />
             </label>
 
             <button
               className={`icon-btn ${lockRatio ? 'active' : ''}`}
-              style={{ height: 30, width: 30, background: lockRatio ? 'var(--accent-soft)' : 'var(--bg-input)' }}
+              style={{ height: 28, width: 28, background: lockRatio ? 'var(--accent-soft)' : 'var(--bg-input)' }}
               title={t(lang, 'lockAspect')}
               onClick={() => setLockRatio((v) => !v)}
             >
@@ -101,16 +99,13 @@ export const CanvasResizeModal: React.FC = () => {
 
             <label className="prop-field" style={{ flex: 1 }}>
               <span>{lang === 'ko' ? '높이 (H · px)' : 'Height (px)'}</span>
-              <input
+              <NumberField
                 id="input-resize-h"
-                type="number"
-                className="input mono"
-                style={{ height: 30, fontSize: 13 }}
+                value={h}
                 min={64}
                 max={6000}
-                value={h}
-                onChange={(e) => handleHeightChange(Number(e.target.value))}
-                onKeyDown={(e) => e.key === 'Enter' && handleApply()}
+                suffix="px"
+                onChange={handleHeightChange}
               />
             </label>
 

@@ -603,9 +603,15 @@ export class Compositor {
     const out = document.createElement('canvas');
     out.width = Math.max(1, Math.round(doc.width * scale));
     out.height = Math.max(1, Math.round(doc.height * scale));
-    const rendered = this.render(doc, { frameOverride: frame, includeChecker: true, showOnionSkin: false });
-    const ctx = out.getContext('2d');
-    ctx?.drawImage(rendered, 0, 0, out.width, out.height);
+    const savedMaster = this.master;
+    this.master = this.buffers.getScratch('thumbMaster', doc.width, doc.height);
+    try {
+      const rendered = this.render(doc, { frameOverride: frame, includeChecker: true, showOnionSkin: false });
+      const ctx = out.getContext('2d');
+      ctx?.drawImage(rendered, 0, 0, out.width, out.height);
+    } finally {
+      this.master = savedMaster;
+    }
     return out.toDataURL('image/jpeg', 0.72);
   }
 }

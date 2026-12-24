@@ -16,12 +16,16 @@ import { NumberField } from '../NumberField';
 
 export const ExportModal: React.FC = () => {
   const activeModal = useStudioStore((s) => s.activeModal);
+  const exportTab = useStudioStore((s) => s.exportTab);
+  const setExportTab = useStudioStore((s) => s.setExportTab);
   const doc = useStudioStore((s) => s.doc);
   const lang = useStudioStore((s) => s.lang);
   const close = () => useStudioStore.getState().setActiveModal(null);
 
-  const [tab, setTab] = useState<'image' | 'vector' | 'anim' | 'timelapse'>('image');
+  const tab = exportTab;
+  const setTab = setExportTab;
   const [scale, setScale] = useState(1);
+  const [animScale, setAnimScale] = useState(0.5);
   const [quality, setQuality] = useState(92);
   const [transparentBg, setTransparentBg] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -54,7 +58,7 @@ export const ExportModal: React.FC = () => {
 
   return (
     <div className="modal-backdrop" onClick={close}>
-      <div className="modal-card" id="export-modal" style={{ width: 620 }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" id="export-modal" style={{ width: 'min(620px, calc(100vw - 24px))' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>{t(lang, 'export')} · {doc.name}</h2>
           <button className="icon-btn sm" onClick={close}><X size={15} /></button>
@@ -62,10 +66,10 @@ export const ExportModal: React.FC = () => {
 
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="segmented" style={{ alignSelf: 'flex-start' }}>
-            <button className={`seg-btn ${tab === 'image' ? 'active' : ''}`} onClick={() => setTab('image')}><ImageIcon size={12} />이미지</button>
-            <button className={`seg-btn ${tab === 'vector' ? 'active' : ''}`} onClick={() => setTab('vector')}><Layers size={12} />PSD / SVG / .ccut</button>
-            <button className={`seg-btn ${tab === 'anim' ? 'active' : ''}`} onClick={() => setTab('anim')}><Film size={12} />애니메이션</button>
-            <button className={`seg-btn ${tab === 'timelapse' ? 'active' : ''}`} onClick={() => setTab('timelapse')}><Play size={12} />타임랩스</button>
+            <button id="export-tab-image" className={`seg-btn ${tab === 'image' ? 'active' : ''}`} onClick={() => setTab('image')}><ImageIcon size={12} />이미지</button>
+            <button id="export-tab-vector" className={`seg-btn ${tab === 'vector' ? 'active' : ''}`} onClick={() => setTab('vector')}><Layers size={12} />PSD / SVG / .ccut</button>
+            <button id="export-tab-anim" className={`seg-btn ${tab === 'anim' ? 'active' : ''}`} onClick={() => setTab('anim')}><Film size={12} />애니메이션</button>
+            <button id="export-tab-timelapse" className={`seg-btn ${tab === 'timelapse' ? 'active' : ''}`} onClick={() => setTab('timelapse')}><Play size={12} />타임랩스</button>
           </div>
 
           {tab === 'image' && (
@@ -169,11 +173,24 @@ export const ExportModal: React.FC = () => {
 
           {tab === 'anim' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                {doc.animation.frameCount} 프레임 · {doc.animation.fps} FPS
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  {doc.animation.frameCount} 프레임 · {doc.animation.fps} FPS ({Math.round(doc.width * animScale)} × {Math.round(doc.height * animScale)})
+                </div>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {[0.5, 1].map((s) => (
+                    <button
+                      key={s}
+                      className={`chip ${animScale === s ? 'active' : ''}`}
+                      onClick={() => setAnimScale(s)}
+                    >
+                      {s}x
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className="prop-grid-3">
-                <button className="btn primary" disabled={busy} onClick={() => runTask(() => exportAnimatedGIF(doc, engine.compositor, 0.5), 'GIF 저장 완료')}>
+                <button className="btn primary" disabled={busy} onClick={() => runTask(() => exportAnimatedGIF(doc, engine.compositor, animScale), 'GIF 저장 완료')}>
                   <Download size={13} />GIF
                 </button>
                 <button
@@ -181,7 +198,7 @@ export const ExportModal: React.FC = () => {
                   disabled={busy}
                   onClick={() =>
                     runTask(async () => {
-                      const scale = Math.min(1, 1280 / doc.width, 720 / doc.height);
+                      const scale = Math.min(animScale, 1280 / doc.width, 720 / doc.height);
                       const vw = Math.max(2, Math.round((doc.width * scale) / 2) * 2);
                       const vh = Math.max(2, Math.round((doc.height * scale) / 2) * 2);
                       const urls = Array.from({ length: doc.animation.frameCount }, (_, f) =>
@@ -193,7 +210,7 @@ export const ExportModal: React.FC = () => {
                 >
                   <Download size={13} />WebM
                 </button>
-                <button className="btn" disabled={busy} onClick={() => runTask(() => exportSpriteSheet(doc, engine.compositor, 0.5), '스프라이트 시트 저장 완료')}>
+                <button className="btn" disabled={busy} onClick={() => runTask(() => exportSpriteSheet(doc, engine.compositor, animScale), '스프라이트 시트 저장 완료')}>
                   <Download size={13} />Sprite Sheet
                 </button>
               </div>

@@ -235,6 +235,62 @@ export class SelectionEngine {
   }
 
   /**
+   * Selects all non-transparent pixels (alpha > threshold) from a source canvas.
+   */
+  selectFromCanvasAlpha(source: HTMLCanvasElement, threshold = 16): boolean {
+    const ctx = this.maskCanvas.getContext('2d');
+    const sctx = source.getContext('2d');
+    if (!ctx || !sctx) return false;
+    const w = this.width;
+    const h = this.height;
+    const srcImg = sctx.getImageData(0, 0, Math.min(w, source.width), Math.min(h, source.height));
+    const dstImg = ctx.createImageData(w, h);
+    const sd = srcImg.data;
+    const dd = dstImg.data;
+    const sw = srcImg.width;
+    const sh = srcImg.height;
+    let found = false;
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        const si = (y * sw + x) * 4;
+        const a = sd[si + 3];
+        if (a > threshold) {
+          const di = (y * w + x) * 4;
+          dd[di] = 255;
+          dd[di + 1] = 255;
+          dd[di + 2] = 255;
+          dd[di + 3] = a;
+          found = true;
+        }
+      }
+    }
+    if (!found) {
+      this.clear();
+      return false;
+    }
+    ctx.putImageData(dstImg, 0, 0);
+    this.rebuildOutlinePath();
+    return this.active;
+  }
+
+  /**
+   * Strokes the boundary of the active selection mask onto targetCanvas.
+   */
+  strokeSelection(targetCanvas: HTMLCanvasElement, color: string, widthPx = 3): boolean {
+    if (!this.active || !this.outlinePath) return false;
+    const ctx = targetCanvas.getContext('2d');
+    if (!ctx) return false;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1, widthPx);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke(this.outlinePath);
+    ctx.restore();
+    return true;
+  }
+
+  /**
    * Expands (deltaPx > 0) or shrinks (deltaPx < 0) the current selection mask using bbox separable dilation.
    */
   expandOrShrink(deltaPx: number): boolean {

@@ -13,10 +13,12 @@ import {
   Frame,
   Grid3x3,
   Hand,
+  HelpCircle,
   ImagePlus,
   Keyboard,
   Lasso,
   Layers,
+  LayoutGrid,
   Maximize,
   Maximize2,
   Menu,
@@ -37,6 +39,7 @@ import {
   Spline,
   Sun,
   Type,
+  Upload,
   Wand2,
   Waves,
   X,
@@ -209,7 +212,9 @@ export const MobileWorkspace: React.FC<{ isMobile: boolean }> = ({ isMobile }) =
   const setShowMobileSliders = useStudioStore((s) => s.setShowMobileSliders);
   const setActiveModal = useStudioStore((s) => s.setActiveModal);
   const requestFitView = useStudioStore((s) => s.requestFitView);
-  const importImageFile = useStudioStore((s) => s.importImageFile);
+  const importFiles = useStudioStore((s) => s.importFiles);
+  const toggleUniformBrush = useStudioStore((s) => s.toggleUniformBrush);
+  const startTutorial = useStudioStore((s) => s.startTutorial);
   const copySelection = useStudioStore((s) => s.copySelection);
   const cutSelection = useStudioStore((s) => s.cutSelection);
   const pasteClipboard = useStudioStore((s) => s.pasteClipboard);
@@ -219,10 +224,12 @@ export const MobileWorkspace: React.FC<{ isMobile: boolean }> = ({ isMobile }) =
   const updateRulers = useStudioStore((s) => s.updateRulers);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const activeLayerFileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isMobile) return null;
 
   const isBrushLike = activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'smudge';
+  const isUniform = !brushSettings.pressureSize && !brushSettings.pressureOpacity;
   const toggleSheet = (id: Exclude<MobileSheetId, null>) => setMobileSheet(mobileSheet === id ? null : id);
 
   const sheetTitles: Record<Exclude<MobileSheetId, null>, string> = {
@@ -240,11 +247,22 @@ export const MobileWorkspace: React.FC<{ isMobile: boolean }> = ({ isMobile }) =
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        multiple
+        accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.avif,.psd,.ccut,.json,.ttf,.otf,.woff,.woff2"
         style={{ display: 'none' }}
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) void importImageFile(f);
+          if (e.target.files?.length) void importFiles(e.target.files, { mode: 'new-layer' });
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={activeLayerFileInputRef}
+        type="file"
+        multiple
+        accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.avif,.psd,.ccut,.json,.ttf,.otf,.woff,.woff2"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          if (e.target.files?.length) void importFiles(e.target.files, { mode: 'active-layer' });
           e.target.value = '';
         }}
       />
@@ -267,6 +285,15 @@ export const MobileWorkspace: React.FC<{ isMobile: boolean }> = ({ isMobile }) =
             suffix="%"
             onChange={(v) => updateBrushSettings({ opacity: v / 100 })}
           />
+          <button
+            id="m-btn-uniform-brush"
+            className={`mobile-edge-btn ${isUniform ? 'active' : ''}`}
+            onClick={toggleUniformBrush}
+            title={lang === 'ko' ? '일정 굵기' : 'Uniform width'}
+            aria-label="Uniform brush"
+          >
+            <span style={{ fontSize: 9.5, fontWeight: 700 }}>{lang === 'ko' ? '일정' : 'EQ'}</span>
+          </button>
           <button
             className="mobile-edge-btn"
             onClick={() => setActiveTool('eyedropper')}
@@ -353,7 +380,7 @@ export const MobileWorkspace: React.FC<{ isMobile: boolean }> = ({ isMobile }) =
                         setMobileSheet(null);
                       }}
                     >
-                      <ImagePlus size={15} />{lang === 'ko' ? '이미지 추가' : 'Import Image'}
+                      <ImagePlus size={15} />{lang === 'ko' ? '새 레이어 업로드' : 'Upload New'}
                     </button>
                     <button
                       className="btn"
@@ -375,8 +402,17 @@ export const MobileWorkspace: React.FC<{ isMobile: boolean }> = ({ isMobile }) =
                     <button className="mobile-menu-item" onClick={() => { setMobileSheet(null); void useStudioStore.getState().goHome(); }}>
                       <Grid3x3 size={16} /><span>{lang === 'ko' ? '내 캔버스' : 'Canvases'}</span>
                     </button>
-                    <button className="mobile-menu-item" onClick={() => { setMobileSheet(null); fileInputRef.current?.click(); }}>
-                      <ImagePlus size={16} /><span>{t(lang, 'importImage')}</span>
+                    <button id="m-btn-upload-new-layer" className="mobile-menu-item" onClick={() => { setMobileSheet(null); fileInputRef.current?.click(); }}>
+                      <Upload size={16} /><span>{lang === 'ko' ? '새 레이어 업로드' : 'Upload New'}</span>
+                    </button>
+                    <button id="m-btn-upload-active-layer" className="mobile-menu-item" onClick={() => { setMobileSheet(null); activeLayerFileInputRef.current?.click(); }}>
+                      <ImagePlus size={16} /><span>{lang === 'ko' ? '현재 레이어에' : 'To Layer'}</span>
+                    </button>
+                    <button id="m-btn-assets" className="mobile-menu-item" onClick={() => { setMobileSheet(null); setActiveModal('assets'); }}>
+                      <LayoutGrid size={16} /><span>{lang === 'ko' ? '소재' : 'Assets'}</span>
+                    </button>
+                    <button id="m-btn-tutorial" className="mobile-menu-item" onClick={() => { setMobileSheet(null); startTutorial(); }}>
+                      <HelpCircle size={16} /><span>{lang === 'ko' ? '가이드' : 'Guide'}</span>
                     </button>
                     <button className="mobile-menu-item" onClick={() => { setMobileSheet(null); setActiveModal('resize'); }}>
                       <Maximize2 size={16} /><span>{t(lang, 'resizeCanvas')}</span>

@@ -533,3 +533,197 @@ export function compositeCustomBlendMode(
   }
   dstCtx.putImageData(dstImg, 0, 0);
 }
+
+export function applyMosaic(canvas: HTMLCanvasElement, blockSize = 12): void {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const size = clamp(Math.round(blockSize), 2, 64);
+  const src = ctx.getImageData(0, 0, w, h);
+  const d = src.data;
+  for (let by = 0; by < h; by += size) {
+    for (let bx = 0; bx < w; bx += size) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      let count = 0;
+      const maxX = Math.min(w, bx + size);
+      const maxY = Math.min(h, by + size);
+      for (let y = by; y < maxY; y++) {
+        for (let x = bx; x < maxX; x++) {
+          const i = (y * w + x) * 4;
+          r += d[i];
+          g += d[i + 1];
+          b += d[i + 2];
+          a += d[i + 3];
+          count++;
+        }
+      }
+      if (count === 0) continue;
+      const ar = Math.round(r / count);
+      const ag = Math.round(g / count);
+      const ab = Math.round(b / count);
+      const aa = Math.round(a / count);
+      for (let y = by; y < maxY; y++) {
+        for (let x = bx; x < maxX; x++) {
+          const i = (y * w + x) * 4;
+          d[i] = ar;
+          d[i + 1] = ag;
+          d[i + 2] = ab;
+          d[i + 3] = aa;
+        }
+      }
+    }
+  }
+  ctx.putImageData(src, 0, 0);
+}
+
+export function applyHalftone(canvas: HTMLCanvasElement, dotSize = 8, angleDeg = 45): void {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const cell = clamp(Math.round(dotSize), 3, 24);
+  const rad = (angleDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const src = ctx.getImageData(0, 0, w, h);
+  const s = src.data;
+  const out = ctx.createImageData(w, h);
+  const d = out.data;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const a = s[i + 3];
+      if (a < 8) continue;
+      const lum = (0.299 * s[i] + 0.587 * s[i + 1] + 0.114 * s[i + 2]) / 255;
+      const rx = x * cos - y * sin;
+      const ry = x * sin + y * cos;
+      const fx = ((rx % cell) + cell) % cell - cell / 2;
+      const fy = ((ry % cell) + cell) % cell - cell / 2;
+      const dist = Math.hypot(fx, fy) / (cell * 0.62);
+      const radius = Math.sqrt(clamp(1 - lum, 0, 1));
+      if (dist <= radius) {
+        d[i] = 17;
+        d[i + 1] = 19;
+        d[i + 2] = 24;
+        d[i + 3] = a;
+      } else {
+        d[i] = 255;
+        d[i + 1] = 255;
+        d[i + 2] = 255;
+        d[i + 3] = a;
+      }
+    }
+  }
+  ctx.putImageData(out, 0, 0);
+}
+
+export function applyFilmNoise(canvas: HTMLCanvasElement, amount = 24, monochrome = true): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = img.data;
+  const amp = clamp(amount, 1, 100) * 1.4;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 4) continue;
+    if (monochrome) {
+      const n = (Math.random() - 0.5) * amp;
+      d[i] = clamp(Math.round(d[i] + n), 0, 255);
+      d[i + 1] = clamp(Math.round(d[i + 1] + n), 0, 255);
+      d[i + 2] = clamp(Math.round(d[i + 2] + n), 0, 255);
+    } else {
+      d[i] = clamp(Math.round(d[i] + (Math.random() - 0.5) * amp), 0, 255);
+      d[i + 1] = clamp(Math.round(d[i + 1] + (Math.random() - 0.5) * amp), 0, 255);
+      d[i + 2] = clamp(Math.round(d[i + 2] + (Math.random() - 0.5) * amp), 0, 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+export function applyVignette(canvas: HTMLCanvasElement, strength = 0.55, softness = 0.65): void {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const cx = w / 2;
+  const cy = h / 2;
+  const maxR = Math.hypot(cx, cy);
+  const innerR = maxR * clamp(1 - softness, 0.05, 0.85);
+  const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, maxR);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(1, `rgba(0,0,0,${clamp(strength, 0, 1)})`);
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-atop';
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
+export function applyEdgeDetect(canvas: HTMLCanvasElement, strength = 1.4, invert = true): void {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const src = ctx.getImageData(0, 0, w, h);
+  const s = src.data;
+  const out = ctx.createImageData(w, h);
+  const d = out.data;
+
+  const lumAt = (x: number, y: number): number => {
+    const cx = clamp(x, 0, w - 1);
+    const cy = clamp(y, 0, h - 1);
+    const idx = (cy * w + cx) * 4;
+    if (s[idx + 3] < 8) return 255;
+    return 0.299 * s[idx] + 0.587 * s[idx + 1] + 0.114 * s[idx + 2];
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      const gx =
+        -lumAt(x - 1, y - 1) - 2 * lumAt(x - 1, y) - lumAt(x - 1, y + 1) +
+        lumAt(x + 1, y - 1) + 2 * lumAt(x + 1, y) + lumAt(x + 1, y + 1);
+      const gy =
+        -lumAt(x - 1, y - 1) - 2 * lumAt(x, y - 1) - lumAt(x + 1, y - 1) +
+        lumAt(x - 1, y + 1) + 2 * lumAt(x, y + 1) + lumAt(x + 1, y + 1);
+      const mag = clamp(Math.round(Math.hypot(gx, gy) * strength * 0.45), 0, 255);
+      const v = invert ? 255 - mag : mag;
+      d[idx] = v;
+      d[idx + 1] = v;
+      d[idx + 2] = v;
+      d[idx + 3] = s[idx + 3];
+    }
+  }
+  ctx.putImageData(out, 0, 0);
+}
+
+export function applyMotionBlur(canvas: HTMLCanvasElement, distance = 12, angleDeg = 0): void {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const dist = clamp(Math.round(distance), 1, 40);
+  const rad = (angleDeg * Math.PI) / 180;
+  const dx = Math.cos(rad);
+  const dy = Math.sin(rad);
+
+  const tmp = document.createElement('canvas');
+  tmp.width = w;
+  tmp.height = h;
+  tmp.getContext('2d')?.drawImage(canvas, 0, 0);
+
+  const samples = Math.min(21, Math.max(5, Math.round(dist * 0.9) * 2 + 1));
+  const half = (samples - 1) / 2;
+  ctx.clearRect(0, 0, w, h);
+  ctx.save();
+  ctx.globalAlpha = 1 / samples;
+  for (let i = 0; i < samples; i++) {
+    const t = ((i - half) / Math.max(1, half)) * dist;
+    ctx.drawImage(tmp, dx * t, dy * t);
+  }
+  ctx.restore();
+}

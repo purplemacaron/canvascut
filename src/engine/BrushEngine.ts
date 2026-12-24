@@ -313,7 +313,10 @@ export class BrushEngine {
     else this.smudgeColor = hexToRgb(color);
 
     const isErase = this.currentIsErase;
-    this.stampDab(sample.x, sample.y, sample.pressure, color, settings, isErase, selection, sym);
+    const isUniform = !settings.pressureSize && !settings.pressureOpacity;
+    const startPressure = isUniform ? 1 : (sample.pressure <= 0 || sample.pressure === 0.5 ? 0.85 : sample.pressure);
+    this.lastPoint = { ...sample, pressure: startPressure };
+    this.stampDab(sample.x, sample.y, startPressure, color, settings, isErase, selection, sym);
     this.flushStrokeComposite(alphaLock, selection, settings.opacity, isErase);
   }
 
@@ -342,9 +345,11 @@ export class BrushEngine {
     const segDist = Math.hypot(sx - this.lastPoint.x, sy - this.lastPoint.y);
     if (segDist < 0.35) return;
 
-    // Velocity-simulated pressure for mouse users
+    // Velocity-simulated pressure for mouse users (disabled when uniform / no pressure)
     let p = sample.pressure;
-    if (p <= 0 || p === 0.5) {
+    if (!settings.pressureSize && !settings.pressureOpacity) {
+      p = 1;
+    } else if (p <= 0 || p === 0.5) {
       const vel = segDist / dt;
       p = clamp(1 - vel * 0.32, 0.25, 1.0);
     }
@@ -454,10 +459,10 @@ export class BrushEngine {
       showGrid: false,
       density: 0,
     };
-    const straightSettings: BrushSettings = { ...settings, stabilization: 0, taper: 0 };
+    const straightSettings: BrushSettings = { ...settings, stabilization: 0, taper: 0, pressureSize: false, pressureOpacity: false };
     this.beginStroke(
       canvas,
-      { x: from.x, y: from.y, pressure: 0.75, tiltX: 0, tiltY: 0, time: 0 },
+      { x: from.x, y: from.y, pressure: 1, tiltX: 0, tiltY: 0, time: 0 },
       color,
       straightSettings,
       alphaLock,
@@ -475,10 +480,10 @@ export class BrushEngine {
       const px = lerp(from.x, to.x, t);
       const py = lerp(from.y, to.y, t);
       this.strokeDistance += step;
-      this.stampDab(px, py, 0.75, color, straightSettings, isErase, selection, sym);
+      this.stampDab(px, py, 1, color, straightSettings, isErase, selection, sym);
     }
     this.flushStrokeComposite(alphaLock, selection, settings.opacity, isErase);
-    this.lastPoint = { x: to.x, y: to.y, pressure: 0.75, tiltX: 0, tiltY: 0, time: 1 };
+    this.lastPoint = { x: to.x, y: to.y, pressure: 1, tiltX: 0, tiltY: 0, time: 1 };
     const result = this.endStroke();
     this.lastStrokeEnd = { x: to.x, y: to.y };
     return result;

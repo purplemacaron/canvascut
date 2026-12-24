@@ -11,6 +11,7 @@ import {
   ImagePlus,
   Lasso,
   Layers,
+  LayoutGrid,
   Maximize,
   MessageSquare,
   MousePointer2,
@@ -41,7 +42,7 @@ interface ToolDef {
 }
 
 interface ActionDef {
-  action: 'import-image' | 'fit-view';
+  action: 'import-image' | 'fit-view' | 'assets';
   labelKo: string;
   labelEn: string;
   icon: React.ReactNode;
@@ -89,7 +90,8 @@ const STUDIO_GROUPS: RailGroup[] = [
       { id: 'pen', labelKey: 'toolPen', shortcut: 'P', icon: <PenTool size={14} /> },
       { id: 'node-edit', labelKey: 'toolNodeEdit', shortcut: 'A', icon: <Spline size={14} /> },
       { id: 'frame', labelKey: 'toolFrame', shortcut: 'F', icon: <Frame size={14} /> },
-      { action: 'import-image', labelKo: '이미지 추가', labelEn: 'Import Image', icon: <ImagePlus size={14} /> },
+      { action: 'assets', labelKo: '소재 라이브러리', labelEn: 'Assets Library', icon: <LayoutGrid size={14} /> },
+      { action: 'import-image', labelKo: '파일 업로드', labelEn: 'Upload Files', icon: <ImagePlus size={14} /> },
     ],
   },
   {
@@ -189,7 +191,8 @@ export const ToolBar: React.FC = () => {
   const setSimplePopover = useStudioStore((s) => s.setSimplePopover);
   const openRadialMenu = useStudioStore((s) => s.openRadialMenu);
   const requestFitView = useStudioStore((s) => s.requestFitView);
-  const importImageFile = useStudioStore((s) => s.importImageFile);
+  const importFiles = useStudioStore((s) => s.importFiles);
+  const setActiveModal = useStudioStore((s) => s.setActiveModal);
   const shortcuts = useStudioStore((s) => s.shortcuts);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -283,11 +286,11 @@ export const ToolBar: React.FC = () => {
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        multiple
+        accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.avif,.psd,.ccut,.json,.ttf,.otf,.woff,.woff2"
         style={{ display: 'none' }}
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) void importImageFile(f);
+          if (e.target.files?.length) void importFiles(e.target.files, { mode: 'new-layer' });
           e.target.value = '';
         }}
       />
@@ -302,11 +305,12 @@ export const ToolBar: React.FC = () => {
                 return (
                   <button
                     key={entry.action}
-                    id={`tool-action-${entry.action}`}
+                    id={entry.action === 'assets' ? 'btn-open-assets' : `tool-action-${entry.action}`}
                     className="tool-btn"
                     title={lang === 'ko' ? entry.labelKo : entry.labelEn}
                     onClick={() => {
                       if (entry.action === 'import-image') fileInputRef.current?.click();
+                      else if (entry.action === 'assets') setActiveModal('assets');
                       else requestFitView();
                     }}
                   >

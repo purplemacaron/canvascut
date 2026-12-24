@@ -7,14 +7,17 @@ import {
   EyeOff,
   Film,
   Folder,
+  ImagePlus,
   Layers as LayersIcon,
   Lock,
   Merge,
+  MoreHorizontal,
   Pencil,
   Plus,
   SlidersHorizontal,
   Trash2,
   Unlock,
+  Upload,
   Zap,
 } from 'lucide-react';
 import { blendLabel, t } from '../../i18n/translations';
@@ -60,12 +63,20 @@ export const LayersPanel: React.FC = () => {
   const updateLayer = useStudioStore((s) => s.updateLayer);
   const setBackgroundColor = useStudioStore((s) => s.setBackgroundColor);
   const setActiveModal = useStudioStore((s) => s.setActiveModal);
+  const importFiles = useStudioStore((s) => s.importFiles);
+  const rasterizeLayer = useStudioStore((s) => s.rasterizeLayer);
+  const selectLayerAlpha = useStudioStore((s) => s.selectLayerAlpha);
+  const flipLayer = useStudioStore((s) => s.flipLayer);
+  const rotateLayer90 = useStudioStore((s) => s.rotateLayer90);
 
   const [showAddMenu, setShowAddMenu] = useState(false);
+  const [showActionsMenu, setShowActionsMenu] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const newLayerUploadRef = useRef<HTMLInputElement>(null);
+  const activeLayerUploadRef = useRef<HTMLInputElement>(null);
 
   const commitRename = (layerId: string) => {
     const trimmed = renameDraft.trim();
@@ -265,6 +276,18 @@ export const LayersPanel: React.FC = () => {
             <LayersIcon size={12} />
           </button>
           <button
+            id="btn-layer-actions-menu"
+            className={`icon-btn sm ${showActionsMenu ? 'active' : ''}`}
+            title={lang === 'ko' ? '레이어 고급 작업' : 'Layer Actions'}
+            disabled={!activeLayer}
+            onClick={() => {
+              setShowActionsMenu((v) => !v);
+              setShowAddMenu(false);
+            }}
+          >
+            <MoreHorizontal size={13} />
+          </button>
+          <button
             className="icon-btn sm"
             title={t(lang, 'delete')}
             disabled={doc.layers.length <= 1}
@@ -275,11 +298,80 @@ export const LayersPanel: React.FC = () => {
         </div>
       </div>
 
+      {/* Dedicated Image/File Upload Bar */}
+      <input
+        ref={newLayerUploadRef}
+        id="input-upload-new-layer"
+        type="file"
+        multiple
+        accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.avif,.psd,.ccut,.json"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          if (e.target.files?.length) void importFiles(e.target.files, { mode: 'new-layer' });
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={activeLayerUploadRef}
+        id="input-upload-to-layer"
+        type="file"
+        multiple
+        accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.avif"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          if (e.target.files?.length) void importFiles(e.target.files, { mode: 'active-layer' });
+          e.target.value = '';
+        }}
+      />
+      <div className="layer-upload-row">
+        <button
+          id="btn-upload-new-layer"
+          className="btn sm"
+          style={{ flex: 1, justifyContent: 'center' }}
+          title={lang === 'ko' ? '파일을 새 레이어로 올리기' : 'Upload file as a new layer'}
+          onClick={() => newLayerUploadRef.current?.click()}
+        >
+          <ImagePlus size={12} />
+          {lang === 'ko' ? '새 레이어로 업로드' : 'New Layer'}
+        </button>
+        <button
+          id="btn-upload-to-layer"
+          className="btn sm"
+          style={{ flex: 1, justifyContent: 'center' }}
+          disabled={!activeLayer || !isDrawableLayer(activeLayer) || activeLayer.locked}
+          title={lang === 'ko' ? '파일을 현재 선택된 레이어에 올리기' : 'Upload file onto active layer'}
+          onClick={() => activeLayerUploadRef.current?.click()}
+        >
+          <Upload size={12} />
+          {lang === 'ko' ? '현재 레이어에' : 'To Layer'}
+        </button>
+      </div>
+
       {showAddMenu && (
         <div className="add-layer-menu" id="special-layer-menu">
           <button className="btn sm" onClick={() => { addLayer('folder'); setShowAddMenu(false); }}><Folder size={12} />{t(lang, 'addFolder')}</button>
           <button className="btn sm" onClick={() => { setActiveModal('filter'); setShowAddMenu(false); }}><SlidersHorizontal size={12} />{t(lang, 'addAdjustment')}</button>
           <button className="btn sm" onClick={() => { addLayer('speedline'); setShowAddMenu(false); }}><Zap size={12} />{lang === 'ko' ? '집중선' : 'Speedlines'}</button>
+        </div>
+      )}
+
+      {showActionsMenu && activeLayer && (
+        <div className="add-layer-menu" id="layer-actions-menu">
+          <button className="btn sm" onClick={() => { rasterizeLayer(activeLayer.id); setShowActionsMenu(false); }}>
+            {lang === 'ko' ? '래스터화' : 'Rasterize'}
+          </button>
+          <button className="btn sm" onClick={() => { selectLayerAlpha(activeLayer.id); setShowActionsMenu(false); }}>
+            {lang === 'ko' ? '투명도 선택' : 'Select Alpha'}
+          </button>
+          <button className="btn sm" onClick={() => { flipLayer(activeLayer.id, 'h'); setShowActionsMenu(false); }}>
+            {lang === 'ko' ? '좌우 반전' : 'Flip H'}
+          </button>
+          <button className="btn sm" onClick={() => { flipLayer(activeLayer.id, 'v'); setShowActionsMenu(false); }}>
+            {lang === 'ko' ? '상하 반전' : 'Flip V'}
+          </button>
+          <button className="btn sm" onClick={() => { rotateLayer90(activeLayer.id, true); setShowActionsMenu(false); }}>
+            {lang === 'ko' ? '90° 회전' : 'Rotate 90°'}
+          </button>
         </div>
       )}
 
@@ -291,8 +383,13 @@ export const LayersPanel: React.FC = () => {
             onDragStart={() => setDragId(layer.id)}
             onDragOver={(e) => { e.preventDefault(); setDragOverId(layer.id); }}
             onDragLeave={() => setDragOverId(null)}
-            onDrop={() => {
-              if (dragId && dragId !== layer.id) reorderLayer(dragId, layer.id);
+            onDrop={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                void importFiles(e.dataTransfer.files, { mode: 'active-layer', targetLayerId: layer.id });
+              } else if (dragId && dragId !== layer.id) {
+                reorderLayer(dragId, layer.id);
+              }
               setDragId(null);
               setDragOverId(null);
             }}
@@ -348,7 +445,26 @@ export const LayersPanel: React.FC = () => {
                 {layer.alphaLock && <span className="layer-badge on">α</span>}
                 {layer.maskEnabled && <span className="layer-badge on">M</span>}
                 {layer.effects?.screentone?.enabled && <span className="layer-badge on">TONE</span>}
-                {layer.isAnimated && <Film size={10} style={{ color: 'var(--accent)' }} />}
+                {(doc.animation.enabled || useStudioStore.getState().showTimeline) && isDrawableLayer(layer) ? (
+                  <button
+                    type="button"
+                    className={`layer-badge-btn ${layer.isAnimated ? 'on' : ''}`}
+                    title={
+                      layer.isAnimated
+                        ? (lang === 'ko' ? '프레임별 셀 애니메이션 (클릭: 고정 배경으로)' : 'Animated cel (click for static)')
+                        : (lang === 'ko' ? '고정 배경 (클릭: 셀 애니메이션으로)' : 'Static layer (click for animated)')
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      useStudioStore.getState().toggleLayerAnimated(layer.id);
+                    }}
+                  >
+                    <Film size={9} />
+                    <span>{layer.isAnimated ? (lang === 'ko' ? '셀' : 'CEL') : (lang === 'ko' ? '고정' : 'FIX')}</span>
+                  </button>
+                ) : (
+                  layer.isAnimated && <Film size={10} style={{ color: 'var(--accent)' }} />
+                )}
               </span>
             </div>
 

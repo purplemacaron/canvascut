@@ -3,12 +3,14 @@ import { CanvasViewport } from './components/CanvasViewport';
 import { CommandPalette } from './components/CommandPalette';
 import { HomeScreen } from './components/HomeScreen';
 import { MobileWorkspace } from './components/MobileWorkspace';
+import { AssetsModal } from './components/modals/AssetsModal';
 import { CanvasResizeModal } from './components/modals/CanvasResizeModal';
 import { DownloadModal } from './components/modals/DownloadModal';
 import { ExportModal } from './components/modals/ExportModal';
 import { FilterModal } from './components/modals/FilterModal';
 import { ProjectGalleryModal } from './components/modals/ProjectGalleryModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
+import { TutorialOverlay } from './components/modals/TutorialOverlay';
 import { RadialMenu } from './components/RadialMenu';
 import { ReferenceWindow } from './components/ReferenceWindow';
 import { RightDock } from './components/RightDock';
@@ -192,6 +194,10 @@ export const App: React.FC = () => {
         st.setActiveModal(null);
         return;
       }
+      if (e.key === 'Escape' && st.tutorialStep !== null) {
+        st.setTutorialStep(null);
+        return;
+      }
 
       if (st.viewMode === 'home') return;
 
@@ -326,6 +332,8 @@ export const App: React.FC = () => {
       <ShortcutsModal />
       <CanvasResizeModal />
       <DownloadModal />
+      <AssetsModal />
+      <TutorialOverlay />
     </div>
   );
 };

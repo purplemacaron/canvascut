@@ -154,6 +154,7 @@ export const CanvasViewport: React.FC = () => {
   const [spaceDown, setSpaceDown] = useState(false);
   const [antsOffset, setAntsOffset] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [fileDragOver, setFileDragOver] = useState(false);
   const [hudText, setHudText] = useState<{ x: number; y: number; text: string } | null>(null);
   const [loupe, setLoupe] = useState<{ x: number; y: number; hex: string } | null>(null);
 
@@ -314,6 +315,7 @@ export const CanvasViewport: React.FC = () => {
   const toastMessage = useStudioStore((s) => s.toastMessage);
   const showMobileSliders = useStudioStore((s) => s.showMobileSliders);
   const mobileSheet = useStudioStore((s) => s.mobileSheet);
+  const isPlayingAnimation = useStudioStore((s) => s.isPlayingAnimation);
 
   const setViewport = useStudioStore((s) => s.setViewport);
   const setHasDrawn = useStudioStore((s) => s.setHasDrawn);
@@ -500,7 +502,7 @@ export const CanvasViewport: React.FC = () => {
 
   useEffect(() => {
     paintDisplay();
-  }, [doc, renderVersion, viewport, size, antsOffset, paintDisplay]);
+  }, [doc, renderVersion, viewport, size, antsOffset, isPlayingAnimation, paintDisplay]);
 
   const rafPaintRef = useRef<number | null>(null);
   const cancelScheduledPaint = useCallback(() => {
@@ -1343,14 +1345,23 @@ export const CanvasViewport: React.FC = () => {
       return;
     }
 
-    // Pen (Cubic Bezier Path — click for corner, drag to pull symmetrical handles)
+    // Pen (Cubic Bezier Path — click for corner, drag to pull symmetrical handles, Shift snaps 15°)
     if (activeTool === 'pen') {
       const nodes = penNodesRef.current;
       if (nodes.length >= 3 && Math.hypot(pt.x - nodes[0].x, pt.y - nodes[0].y) < 18 / viewport.zoom) {
         commitPenPath(true);
         return;
       }
-      const next: BezierNode[] = [...nodes, { x: pt.x, y: pt.y, type: 'corner' }];
+      let nextPt = pt;
+      if (e.shiftKey && nodes.length > 0) {
+        const prev = nodes[nodes.length - 1];
+        const dx = pt.x - prev.x;
+        const dy = pt.y - prev.y;
+        const dist = Math.hypot(dx, dy);
+        const snapRad = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+        nextPt = { x: prev.x + Math.cos(snapRad) * dist, y: prev.y + Math.sin(snapRad) * dist };
+      }
+      const next: BezierNode[] = [...nodes, { x: nextPt.x, y: nextPt.y, type: 'corner' }];
       penNodesRef.current = next;
       setPreviewOverlay((p) => ({ ...p, penNodes: next }));
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -1358,7 +1369,7 @@ export const CanvasViewport: React.FC = () => {
       gesture.current = {
         ...gesture.current,
         kind: 'pen-drag',
-        startCanvas: pt,
+        startCanvas: nextPt,
         nodeIndex: next.length - 1,
       };
       return;
@@ -1721,8 +1732,13 @@ export const CanvasViewport: React.FC = () => {
     if (g.kind === 'pen-drag' && g.nodeIndex !== undefined) {
       const d = Math.hypot(pt.x - g.startCanvas.x, pt.y - g.startCanvas.y);
       if (d > 4) {
-        const dx = pt.x - g.startCanvas.x;
-        const dy = pt.y - g.startCanvas.y;
+        let dx = pt.x - g.startCanvas.x;
+        let dy = pt.y - g.startCanvas.y;
+        if (e.shiftKey) {
+          const snapRad = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+          dx = Math.cos(snapRad) * d;
+          dy = Math.sin(snapRad) * d;
+        }
         const next = penNodesRef.current.map((n, i) =>
           i === g.nodeIndex
             ? {
@@ -1767,20 +1783,26 @@ export const CanvasViewport: React.FC = () => {
       const next = penNodesRef.current.map((n, i) => {
         if (i !== g.nodeIndex) return n;
         const mirrored = n.type === 'smooth' && !e.altKey;
-        const dx = pt.x - n.x;
-        const dy = pt.y - n.y;
+        let dx = pt.x - n.x;
+        let dy = pt.y - n.y;
+        if (e.shiftKey) {
+          const dist = Math.hypot(dx, dy);
+          const snapRad = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+          dx = Math.cos(snapRad) * dist;
+          dy = Math.sin(snapRad) * dist;
+        }
         if (isCp1) {
           return {
             ...n,
-            cp1x: pt.x,
-            cp1y: pt.y,
+            cp1x: n.x + dx,
+            cp1y: n.y + dy,
             ...(mirrored ? { cp2x: n.x - dx, cp2y: n.y - dy } : {}),
           };
         }
         return {
           ...n,
-          cp2x: pt.x,
-          cp2y: pt.y,
+          cp2x: n.x + dx,
+          cp2y: n.y + dy,
           ...(mirrored ? { cp1x: n.x - dx, cp1y: n.y - dy } : {}),
         };
       });
@@ -2172,20 +2194,26 @@ export const CanvasViewport: React.FC = () => {
       const nextNodes = baseNodes.map((n, i) => {
         if (i !== g.nodeIndex) return n;
         const mirrored = n.type === 'smooth' && !e.altKey;
-        const dx = pt.x - n.x;
-        const dy = pt.y - n.y;
+        let dx = pt.x - n.x;
+        let dy = pt.y - n.y;
+        if (e.shiftKey) {
+          const dist = Math.hypot(dx, dy);
+          const snapRad = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+          dx = Math.cos(snapRad) * dist;
+          dy = Math.sin(snapRad) * dist;
+        }
         if (isCp1) {
           return {
             ...n,
-            cp1x: pt.x,
-            cp1y: pt.y,
+            cp1x: n.x + dx,
+            cp1y: n.y + dy,
             ...(mirrored ? { cp2x: n.x - dx, cp2y: n.y - dy } : {}),
           };
         }
         return {
           ...n,
-          cp2x: pt.x,
-          cp2y: pt.y,
+          cp2x: n.x + dx,
+          cp2y: n.y + dy,
           ...(mirrored ? { cp1x: n.x - dx, cp1y: n.y - dy } : {}),
         };
       });
@@ -2575,11 +2603,15 @@ export const CanvasViewport: React.FC = () => {
     }
   };
 
-  // Drag-and-drop image import directly onto the canvas
+  // Drag-and-drop file import directly onto the canvas (Shift: upload to current layer)
   const onDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const file = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith('image/'));
-    if (file) void useStudioStore.getState().importImageFile(file);
+    setFileDragOver(false);
+    if (e.dataTransfer.files?.length) {
+      void useStudioStore.getState().importFiles(e.dataTransfer.files, {
+        mode: e.shiftKey ? 'active-layer' : 'new-layer',
+      });
+    }
   };
 
   // Render reusable Canva 8-handle + rotation knob SVG overlay
@@ -2811,7 +2843,15 @@ export const CanvasViewport: React.FC = () => {
       onPointerCancel={onPointerCancel}
       onPointerLeave={() => setCursorScreen((c) => ({ ...c, visible: false }))}
       onDoubleClick={onDoubleClick}
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          if (!fileDragOver) setFileDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setFileDragOver(false);
+      }}
       onDrop={onDrop}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -2819,6 +2859,15 @@ export const CanvasViewport: React.FC = () => {
       }}
     >
       <canvas ref={displayCanvasRef} id="main-display-canvas" className="canvas-display" />
+
+      {fileDragOver && (
+        <div className="canvas-drop-overlay" id="canvas-drop-overlay">
+          <span>{lang === 'ko' ? '파일을 놓아 새 레이어로 업로드' : 'Drop files to upload as new layer'}</span>
+          <span className="canvas-drop-sub">
+            {lang === 'ko' ? 'Shift + 드롭: 현재 선택 레이어에 업로드' : 'Hold Shift: upload onto active layer'}
+          </span>
+        </div>
+      )}
 
       {/* Clickable Canvas Size Tag (Canva direct resize toggle) */}
       <button
@@ -2844,6 +2893,38 @@ export const CanvasViewport: React.FC = () => {
 
       {/* Interactive SVG Guides & Canva Handles Overlay */}
       <svg className="canvas-overlay-svg" viewBox={`0 0 ${size.w} ${size.h}`}>
+        {/* Composition Guides: Rule of Thirds & Center Cross */}
+        {doc.rulers.guides?.ruleOfThirds && (() => {
+          const xs = [doc.width / 3, (doc.width * 2) / 3];
+          const ys = [doc.height / 3, (doc.height * 2) / 3];
+          return (
+            <g className="composition-guides-thirds" pointerEvents="none">
+              {xs.map((x, i) => {
+                const a = toScreenPt(x, 0);
+                const b = toScreenPt(x, doc.height);
+                return <line key={`tx-${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#2f80ed" strokeOpacity={0.55} strokeWidth={1} strokeDasharray="4 4" />;
+              })}
+              {ys.map((y, i) => {
+                const a = toScreenPt(0, y);
+                const b = toScreenPt(doc.width, y);
+                return <line key={`ty-${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#2f80ed" strokeOpacity={0.55} strokeWidth={1} strokeDasharray="4 4" />;
+              })}
+            </g>
+          );
+        })()}
+        {doc.rulers.guides?.centerCross && (() => {
+          const vt = toScreenPt(doc.width / 2, 0);
+          const vb = toScreenPt(doc.width / 2, doc.height);
+          const hl = toScreenPt(0, doc.height / 2);
+          const hr = toScreenPt(doc.width, doc.height / 2);
+          return (
+            <g className="composition-guides-center" pointerEvents="none">
+              <line x1={vt.x} y1={vt.y} x2={vb.x} y2={vb.y} stroke="#2f80ed" strokeOpacity={0.75} strokeWidth={1} strokeDasharray="6 3" />
+              <line x1={hl.x} y1={hl.y} x2={hr.x} y2={hr.y} stroke="#2f80ed" strokeOpacity={0.75} strokeWidth={1} strokeDasharray="6 3" />
+            </g>
+          );
+        })()}
+
         {/* Symmetry Ruler Guides */}
         {sym.mode !== 'none' && sym.showGuides && (() => {
           const c = toScreenPt(sym.centerX, sym.centerY);
@@ -3843,6 +3924,9 @@ export const CanvasViewport: React.FC = () => {
           </button>
           <button className="btn sm" onClick={() => st.fillActiveSelection()}>
             {lang === 'ko' ? '채우기' : 'Fill'}
+          </button>
+          <button id="btn-sel-stroke" className="btn sm" onClick={() => st.strokeActiveSelection(3)}>
+            {lang === 'ko' ? '테두리' : 'Stroke'}
           </button>
           <button className="btn sm" onClick={() => st.clearActiveLayer()}>
             {lang === 'ko' ? '지우기' : 'Clear'}

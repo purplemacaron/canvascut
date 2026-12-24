@@ -6,6 +6,7 @@ import {
   Download,
   FileImage,
   FolderUp,
+  HelpCircle,
   MonitorDown,
   Moon,
   Pencil,
@@ -17,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { CANVAS_PRESETS, type CanvasPreset } from '../data/canvasPresets';
+import { STUDIO_TEMPLATES, type StudioTemplate, type TemplateCategory } from '../data/templates';
 import { downloadProjectFile, importPSD, parseProjectFile } from '../storage/exporters';
 import {
   deleteProjectFromDB,
@@ -29,12 +31,173 @@ import {
 } from '../storage/projectDB';
 import { engine, useStudioStore } from '../store/useStudioStore';
 import type { ProjectSummary } from '../types/document';
+import { classifyUploadedFile, decodeImageFile } from '../utils/fileDecode';
 import { REPO_URL } from '../utils/pwaInstall';
 import { GitHubIcon } from './GitHubIcon';
 import { NumberField } from './NumberField';
 
 type PresetFilter = 'all' | CanvasPreset['category'];
+type NewCanvasTab = 'templates' | 'blank';
 type SortMode = 'updated' | 'name' | 'size';
+
+function TemplateMiniPreview({ tpl }: { tpl: StudioTemplate }) {
+  const accent = tpl.accentPreview;
+  switch (tpl.previewKind) {
+    case 'youtube':
+      return (
+        <div className="home-tpl-art" style={{ background: `linear-gradient(135deg, #101827 0%, ${accent} 100%)` }}>
+          <div className="home-tpl-bar" style={{ width: '58%', height: 7, background: '#fff', left: 10, top: 18 }} />
+          <div className="home-tpl-bar" style={{ width: '38%', height: 5, background: 'rgba(255,255,255,0.65)', left: 10, top: 29 }} />
+          <div className="home-tpl-badge" style={{ background: '#ffd43b', right: 10, bottom: 10 }} />
+        </div>
+      );
+    case 'insta':
+      return (
+        <div className="home-tpl-art" style={{ background: '#f5f2eb' }}>
+          <div className="home-tpl-bar" style={{ width: '24%', height: 4, background: accent, left: 10, top: 12 }} />
+          <div className="home-tpl-bar" style={{ width: '68%', height: 7, background: '#171a21', left: 10, top: 22 }} />
+          <div className="home-tpl-bar" style={{ width: '52%', height: 5, background: '#68707d', left: 10, top: 34 }} />
+          <div className="home-tpl-rect" style={{ width: '80%', height: 14, background: '#fff', left: 10, bottom: 8 }} />
+        </div>
+      );
+    case 'reels':
+      return (
+        <div className="home-tpl-art" style={{ background: `linear-gradient(180deg, #111827 0%, ${accent} 100%)` }}>
+          <div className="home-tpl-rect" style={{ width: 34, height: '82%', left: '50%', transform: 'translateX(-50%)', top: '9%', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.3)' }} />
+          <div className="home-tpl-bar" style={{ width: 22, height: 4, background: '#fff', left: '50%', transform: 'translateX(-50%)', top: '42%' }} />
+        </div>
+      );
+    case 'webtoon':
+      return (
+        <div className="home-tpl-art" style={{ background: '#f3f4f6' }}>
+          {[0, 1, 2, 3].map((i) => (
+            <div
+              key={i}
+              style={{
+                position: 'absolute',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                width: 44,
+                height: 11,
+                top: 6 + i * 14,
+                background: i === 2 ? '#e9f2fe' : '#fff',
+                border: '1.5px solid #1e2430',
+              }}
+            />
+          ))}
+        </div>
+      );
+    case 'manga':
+      return (
+        <div className="home-tpl-art" style={{ background: '#ffffff' }}>
+          <div style={{ position: 'absolute', left: 18, right: 18, top: 6, height: 16, border: '1.5px solid #111', background: '#f8fafc' }} />
+          <div style={{ position: 'absolute', left: 18, width: 26, top: 25, height: 16, border: '1.5px solid #111', background: '#1e2430' }} />
+          <div style={{ position: 'absolute', right: 18, left: 48, top: 25, height: 16, border: '1.5px solid #111', background: '#fff' }} />
+          <div style={{ position: 'absolute', left: 18, right: 18, top: 44, height: 14, border: '1.5px solid #111', background: '#e5e7eb' }} />
+        </div>
+      );
+    case 'poster':
+      return (
+        <div className="home-tpl-art" style={{ background: '#12161f' }}>
+          <div style={{ position: 'absolute', width: 34, height: 34, borderRadius: '50%', background: accent, opacity: 0.9, right: 12, top: 8 }} />
+          <div className="home-tpl-bar" style={{ width: '56%', height: 6, background: '#fff', left: 12, bottom: 18 }} />
+          <div className="home-tpl-bar" style={{ width: '36%', height: 4, background: 'rgba(255,255,255,0.6)', left: 12, bottom: 10 }} />
+        </div>
+      );
+    case 'card':
+      return (
+        <div className="home-tpl-art" style={{ background: '#e5e7eb' }}>
+          <div style={{ position: 'absolute', left: 14, right: 14, top: 14, bottom: 14, background: '#14171c', padding: 6, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+            <div style={{ width: 10, height: 3, background: accent }} />
+            <div style={{ width: '62%', height: 4, background: '#fff' }} />
+          </div>
+        </div>
+      );
+    case 'slide':
+      return (
+        <div className="home-tpl-art" style={{ background: '#ffffff' }}>
+          <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 8, background: accent }} />
+          <div className="home-tpl-bar" style={{ width: '58%', height: 6, background: '#111827', left: 16, top: 18 }} />
+          <div className="home-tpl-bar" style={{ width: '44%', height: 4, background: '#6b7280', left: 16, top: 29 }} />
+          <div className="home-tpl-rect" style={{ width: 30, height: 18, right: 12, bottom: 12, background: '#edf2f7' }} />
+        </div>
+      );
+    case 'charsheet':
+      return (
+        <div className="home-tpl-art" style={{ background: '#f8f9fb' }}>
+          {[0, 1, 2].map((i) => (
+            <div
+              key={i}
+              style={{
+                position: 'absolute',
+                top: 10,
+                bottom: 14,
+                left: 14 + i * 24,
+                width: 18,
+                border: '1px dashed #9ca3af',
+                background: '#fff',
+              }}
+            />
+          ))}
+          <div style={{ position: 'absolute', left: 14, right: 14, bottom: 6, height: 4, background: accent, opacity: 0.7 }} />
+        </div>
+      );
+    case 'sketch':
+      return (
+        <div
+          className="home-tpl-art"
+          style={{
+            background: '#faf8f3',
+            backgroundImage:
+              'linear-gradient(rgba(47,128,237,0.16) 1px, transparent 1px), linear-gradient(90deg, rgba(47,128,237,0.16) 1px, transparent 1px)',
+            backgroundSize: '12px 12px',
+          }}
+        >
+          <div style={{ position: 'absolute', left: 0, right: 0, top: '50%', height: 1, background: 'rgba(47,128,237,0.5)' }} />
+          <div style={{ position: 'absolute', top: 0, bottom: 0, left: '50%', width: 1, background: 'rgba(47,128,237,0.5)' }} />
+        </div>
+      );
+    case 'mobile-ui':
+      return (
+        <div className="home-tpl-art" style={{ background: '#111419' }}>
+          <div style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)', top: 5, bottom: 5, width: 32, background: '#f8fafc', borderRadius: 4, border: '1px solid #374151', padding: 3 }}>
+            <div style={{ height: 12, background: accent, borderRadius: 2, marginBottom: 3 }} />
+            <div style={{ height: 8, background: '#e5e7eb', borderRadius: 2, marginBottom: 3 }} />
+            <div style={{ height: 8, background: '#e5e7eb', borderRadius: 2 }} />
+          </div>
+        </div>
+      );
+    case 'anim-bounce':
+      return (
+        <div className="home-tpl-art" style={{ background: '#f5f7fa' }}>
+          <div style={{ position: 'absolute', left: 10, right: 10, bottom: 14, height: 2, background: '#cbd5e1' }} />
+          {[0.25, 0.5, 0.78].map((rx, i) => (
+            <div
+              key={i}
+              style={{
+                position: 'absolute',
+                left: `${rx * 100}%`,
+                bottom: i === 1 ? 16 : i === 0 ? 36 : 26,
+                width: i === 1 ? 22 : 16,
+                height: i === 1 ? 14 : 16,
+                borderRadius: '50%',
+                transform: 'translateX(-50%)',
+                background: accent,
+                opacity: i === 2 ? 1 : i === 0 ? 0.28 : 0.55,
+              }}
+            />
+          ))}
+        </div>
+      );
+    default:
+      return (
+        <div className="home-tpl-art" style={{ background: 'linear-gradient(180deg, #1b2845 0%, #c86f51 62%, #f4b266 100%)' }}>
+          <div style={{ position: 'absolute', width: 22, height: 22, borderRadius: '50%', background: '#ffe4a8', left: '50%', transform: 'translateX(-50%)', bottom: 14 }} />
+          <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 16, background: '#161b2e' }} />
+        </div>
+      );
+  }
+}
 
 function formatRelativeTime(ts: number, lang: 'ko' | 'en'): string {
   const diff = Math.max(0, Date.now() - ts);
@@ -60,6 +223,9 @@ export const HomeScreen: React.FC<{ isMobile?: boolean }> = ({ isMobile = false 
   const enterStudio = useStudioStore((s) => s.enterStudio);
   const newProject = useStudioStore((s) => s.newProject);
   const loadShowcase = useStudioStore((s) => s.loadShowcase);
+  const loadTemplate = useStudioStore((s) => s.loadTemplate);
+  const startTutorial = useStudioStore((s) => s.startTutorial);
+  const addCustomFontFile = useStudioStore((s) => s.addCustomFontFile);
   const loadProjectById = useStudioStore((s) => s.loadProjectById);
   const markCurrentProjectDeleted = useStudioStore((s) => s.markCurrentProjectDeleted);
   const setActiveModal = useStudioStore((s) => s.setActiveModal);
@@ -67,6 +233,8 @@ export const HomeScreen: React.FC<{ isMobile?: boolean }> = ({ isMobile = false 
 
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [newTab, setNewTab] = useState<NewCanvasTab>('templates');
+  const [templateCat, setTemplateCat] = useState<TemplateCategory>('all');
   const [presetCat, setPresetCat] = useState<PresetFilter>('all');
   const [newName, setNewName] = useState(lang === 'ko' ? '무제 문서' : 'Untitled');
   const [newW, setNewW] = useState(1600);
@@ -104,6 +272,11 @@ export const HomeScreen: React.FC<{ isMobile?: boolean }> = ({ isMobile = false 
     void refresh();
   }, []);
 
+  const filteredTemplates = useMemo(
+    () => (templateCat === 'all' ? STUDIO_TEMPLATES : STUDIO_TEMPLATES.filter((tpl) => tpl.category === templateCat)),
+    [templateCat]
+  );
+
   const filteredPresets = useMemo(
     () => (presetCat === 'all' ? CANVAS_PRESETS : CANVAS_PRESETS.filter((p) => p.category === presetCat)),
     [presetCat]
@@ -128,28 +301,35 @@ export const HomeScreen: React.FC<{ isMobile?: boolean }> = ({ isMobile = false 
   const handleFileImport = async (file: File) => {
     setImportError('');
     try {
-      const lower = file.name.toLowerCase();
-      if (lower.endsWith('.ccut') || lower.endsWith('.json')) {
+      const kind = classifyUploadedFile(file);
+      if (kind === 'ccut') {
         const parsed = await parseProjectFile(file);
         await useStudioStore.getState().loadSerializedProject(parsed);
-      } else if (lower.endsWith('.psd')) {
+      } else if (kind === 'psd') {
         const psdDoc = await importPSD(file, engine.buffers);
         useStudioStore.getState().replaceDocument(psdDoc);
-      } else if (
-        lower.endsWith('.png') ||
-        lower.endsWith('.jpg') ||
-        lower.endsWith('.jpeg') ||
-        lower.endsWith('.webp') ||
-        lower.endsWith('.svg')
-      ) {
+      } else if (kind === 'font') {
+        await addCustomFontFile(file);
+      } else if (kind === 'image') {
         const baseName = file.name.replace(/\.[^.]+$/, '') || (lang === 'ko' ? '이미지 문서' : 'Image');
-        newProject(baseName, 1600, 1200, 300, '#ffffff');
-        await useStudioStore.getState().importImageFile(file, baseName);
+        const decoded = await decodeImageFile(file);
+        const natW = decoded.naturalWidth || decoded.width || 1600;
+        const natH = decoded.naturalHeight || decoded.height || 1200;
+        const w = Math.max(64, Math.min(4096, Math.round(natW)));
+        const h = Math.max(64, Math.min(4096, Math.round(natH)));
+        newProject(baseName, w, h, 300, '#ffffff');
+        const ok = await useStudioStore.getState().importImageFile(file, baseName, {
+          mode: 'active-layer',
+          fit: 'original',
+        });
+        if (!ok) {
+          setImportError(lang === 'ko' ? '이미지를 불러올 수 없습니다.' : 'Could not decode image.');
+        }
       } else {
         setImportError(
           lang === 'ko'
-            ? '지원하지 않는 형식입니다 (.ccut, .psd, .png, .jpg, .webp, .svg)'
-            : 'Unsupported format (.ccut, .psd, .png, .jpg, .webp, .svg)'
+            ? '지원하지 않는 형식입니다 (.ccut, .psd, PNG, JPG, WebP, GIF, BMP, SVG, AVIF, 폰트)'
+            : 'Unsupported format (.ccut, .psd, PNG, JPG, WebP, GIF, BMP, SVG, AVIF, fonts)'
         );
       }
     } catch (err) {
@@ -234,7 +414,7 @@ export const HomeScreen: React.FC<{ isMobile?: boolean }> = ({ isMobile = false 
       <input
         ref={fileInputRef}
         type="file"
-        accept=".ccut,.json,.psd,.png,.jpg,.jpeg,.webp,.svg"
+        accept=".ccut,.json,.psd,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.avif,.ttf,.otf,.woff,.woff2,image/*"
         style={{ display: 'none' }}
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -258,13 +438,23 @@ export const HomeScreen: React.FC<{ isMobile?: boolean }> = ({ isMobile = false 
               <ArrowRight size={13} />
             </button>
           )}
+          <button
+            id="btn-home-quick-blank"
+            className="btn sm"
+            onClick={() => newProject(lang === 'ko' ? '무제 일러스트' : 'Untitled', 1600, 1200, 300, '#ffffff')}
+            title={lang === 'ko' ? '빈 캔버스 (1600×1200)' : 'Blank Canvas (1600×1200)'}
+            aria-label="Blank Canvas"
+          >
+            <Plus size={13} />
+            <span className="home-btn-label">{lang === 'ko' ? '빈 캔버스' : 'Blank'}</span>
+          </button>
           <button id="btn-home-import" className="btn sm" onClick={() => fileInputRef.current?.click()} title={lang === 'ko' ? '파일 열기' : 'Open'} aria-label="Open file">
             <FolderUp size={13} />
             <span className="home-btn-label">{lang === 'ko' ? '파일 열기' : 'Open'}</span>
           </button>
-          <button id="btn-home-sample" className="btn sm" onClick={loadShowcase} title={lang === 'ko' ? '예제' : 'Sample'} aria-label="Open sample">
-            <FileImage size={13} />
-            <span className="home-btn-label">{lang === 'ko' ? '예제' : 'Sample'}</span>
+          <button id="btn-home-tutorial" className="btn sm" onClick={() => startTutorial()} title={lang === 'ko' ? '사용 가이드' : 'Guide'} aria-label="Guide">
+            <HelpCircle size={13} />
+            <span className="home-btn-label">{lang === 'ko' ? '가이드' : 'Guide'}</span>
           </button>
           <button
             id="btn-home-download"
@@ -311,132 +501,206 @@ export const HomeScreen: React.FC<{ isMobile?: boolean }> = ({ isMobile = false 
         {/* New Canvas Section */}
         <section className="home-section">
           <div className="home-section-head">
-            <h2>{lang === 'ko' ? '새 캔버스' : 'New Canvas'}</h2>
-            <div className="home-filter-chips">
-              {(
-                [
-                  ['all', lang === 'ko' ? '전체' : 'All'],
-                  ['illustration', lang === 'ko' ? '일러스트' : 'Illustration'],
-                  ['design', lang === 'ko' ? '디자인' : 'Design'],
-                  ['comic', lang === 'ko' ? '만화' : 'Comic'],
-                  ['animation', lang === 'ko' ? '애니메이션' : 'Animation'],
-                ] as [PresetFilter, string][]
-              ).map(([cat, label]) => (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <h2>{lang === 'ko' ? '새로 만들기' : 'Start New'}</h2>
+              <div className="segmented" role="tablist" aria-label="New Canvas Mode">
                 <button
-                  key={cat}
-                  className={`chip ${presetCat === cat ? 'active' : ''}`}
-                  onClick={() => setPresetCat(cat)}
+                  id="home-tab-templates"
+                  className={`seg-btn ${newTab === 'templates' ? 'active' : ''}`}
+                  onClick={() => setNewTab('templates')}
                 >
-                  {label}
+                  {lang === 'ko' ? '템플릿' : 'Templates'}
                 </button>
-              ))}
+                <button
+                  id="home-tab-blank"
+                  className={`seg-btn ${newTab === 'blank' ? 'active' : ''}`}
+                  onClick={() => setNewTab('blank')}
+                >
+                  {lang === 'ko' ? '빈 캔버스' : 'Blank Canvas'}
+                </button>
+              </div>
             </div>
+
+            {newTab === 'templates' ? (
+              <div className="home-filter-chips">
+                {(
+                  [
+                    ['all', lang === 'ko' ? '전체' : 'All'],
+                    ['animation', lang === 'ko' ? '애니메이션' : 'Animation'],
+                    ['sns', 'SNS'],
+                    ['comic', lang === 'ko' ? '만화·웹툰' : 'Comic'],
+                    ['poster', lang === 'ko' ? '포스터·인쇄' : 'Poster'],
+                    ['illustration', lang === 'ko' ? '일러스트' : 'Illustration'],
+                    ['ui', 'UI'],
+                  ] as [TemplateCategory, string][]
+                ).map(([cat, label]) => (
+                  <button
+                    key={cat}
+                    className={`chip ${templateCat === cat ? 'active' : ''}`}
+                    onClick={() => setTemplateCat(cat)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="home-filter-chips">
+                {(
+                  [
+                    ['all', lang === 'ko' ? '전체' : 'All'],
+                    ['illustration', lang === 'ko' ? '일러스트' : 'Illustration'],
+                    ['design', lang === 'ko' ? '디자인' : 'Design'],
+                    ['comic', lang === 'ko' ? '만화' : 'Comic'],
+                    ['animation', lang === 'ko' ? '애니메이션' : 'Animation'],
+                  ] as [PresetFilter, string][]
+                ).map(([cat, label]) => (
+                  <button
+                    key={cat}
+                    className={`chip ${presetCat === cat ? 'active' : ''}`}
+                    onClick={() => setPresetCat(cat)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          <div className="home-preset-grid">
-            {filteredPresets.map((p) => {
-              const maxSide = 32;
-              const ratio = p.width / Math.max(1, p.height);
-              const bw = ratio >= 1 ? maxSide : Math.max(12, Math.round(maxSide * ratio));
-              const bh = ratio >= 1 ? Math.max(12, Math.round(maxSide / ratio)) : maxSide;
-              return (
+          {newTab === 'templates' ? (
+            <div className="home-tpl-grid">
+              {filteredTemplates.map((tpl) => (
                 <button
-                  key={p.id}
-                  id={`home-preset-${p.id}`}
-                  className="home-preset-card"
-                  onClick={() =>
-                    newProject(lang === 'ko' ? p.nameKo : p.nameEn, p.width, p.height, p.dpi, p.backgroundColor)
-                  }
+                  key={tpl.id}
+                  id={`home-template-${tpl.id}`}
+                  className="home-tpl-card"
+                  onClick={() => loadTemplate(tpl.id)}
                 >
-                  <div className="home-preset-preview">
-                    <div
-                      className="home-preset-box"
-                      style={{ width: bw, height: bh, background: p.backgroundColor }}
-                    />
-                  </div>
-                  <div className="home-preset-meta">
-                    <span className="home-preset-name">{lang === 'ko' ? p.nameKo : p.nameEn}</span>
-                    <span className="mono home-preset-dim">
-                      {p.width}×{p.height} · {p.dpi}dpi
+                  <TemplateMiniPreview tpl={tpl} />
+                  <div className="home-tpl-meta">
+                    <span className="home-tpl-name">{lang === 'ko' ? tpl.nameKo : tpl.nameEn}</span>
+                    <span className="home-tpl-desc">{lang === 'ko' ? tpl.descKo : tpl.descEn}</span>
+                    <span className="mono home-tpl-dim">
+                      {tpl.width}×{tpl.height}
                     </span>
                   </div>
                 </button>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <>
+              <div className="home-preset-grid">
+                {filteredPresets.map((p) => {
+                  const maxSide = 32;
+                  const ratio = p.width / Math.max(1, p.height);
+                  const bw = ratio >= 1 ? maxSide : Math.max(12, Math.round(maxSide * ratio));
+                  const bh = ratio >= 1 ? Math.max(12, Math.round(maxSide / ratio)) : maxSide;
+                  return (
+                    <button
+                      key={p.id}
+                      id={`home-preset-${p.id}`}
+                      className="home-preset-card"
+                      onClick={() =>
+                        newProject(
+                          lang === 'ko' ? p.nameKo : p.nameEn,
+                          p.width,
+                          p.height,
+                          p.dpi,
+                          p.backgroundColor,
+                          p.category === 'animation' ? { animation: true } : undefined
+                        )
+                      }
+                    >
+                      <div className="home-preset-preview">
+                        <div
+                          className="home-preset-box"
+                          style={{ width: bw, height: bh, background: p.backgroundColor }}
+                        />
+                      </div>
+                      <div className="home-preset-meta">
+                        <span className="home-preset-name">{lang === 'ko' ? p.nameKo : p.nameEn}</span>
+                        <span className="mono home-preset-dim">
+                          {p.width}×{p.height} · {p.dpi}dpi
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
 
-          <div className="home-custom-bar">
-            <label className="home-custom-field home-custom-name">
-              <span>{lang === 'ko' ? '문서명' : 'Name'}</span>
-              <input
-                id="input-home-new-name"
-                type="text"
-                className="input"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+              <div className="home-custom-bar">
+                <label className="home-custom-field home-custom-name">
+                  <span>{lang === 'ko' ? '문서명' : 'Name'}</span>
+                  <input
+                    id="input-home-new-name"
+                    type="text"
+                    className="input"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        newProject(
+                          newName.trim() || (lang === 'ko' ? '무제 문서' : 'Untitled'),
+                          newW,
+                          newH,
+                          newDpi,
+                          newBgTransparent ? 'transparent' : newBg
+                        );
+                      }
+                    }}
+                  />
+                </label>
+                <label className="home-custom-field">
+                  <span>{lang === 'ko' ? '너비' : 'W'}</span>
+                  <NumberField id="input-home-new-w" value={newW} min={64} max={8000} suffix="px" width={78} onChange={setNewW} />
+                </label>
+                <label className="home-custom-field">
+                  <span>{lang === 'ko' ? '높이' : 'H'}</span>
+                  <NumberField id="input-home-new-h" value={newH} min={64} max={8000} suffix="px" width={78} onChange={setNewH} />
+                </label>
+                <label className="home-custom-field">
+                  <span>DPI</span>
+                  <NumberField id="input-home-new-dpi" value={newDpi} min={72} max={600} width={58} onChange={setNewDpi} />
+                </label>
+                <div className="home-custom-field">
+                  <span>{lang === 'ko' ? '배경' : 'BG'}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <input
+                      type="color"
+                      className="home-color-input"
+                      value={newBg}
+                      disabled={newBgTransparent}
+                      onChange={(e) => {
+                        setNewBg(e.target.value);
+                        setNewBgTransparent(false);
+                      }}
+                    />
+                    <button
+                      className={`chip ${newBgTransparent ? 'active' : ''}`}
+                      onClick={() => setNewBgTransparent((v) => !v)}
+                    >
+                      {lang === 'ko' ? '투명' : 'Clear'}
+                    </button>
+                  </div>
+                </div>
+                <button
+                  id="btn-home-create-canvas"
+                  className="btn primary home-create-btn"
+                  onClick={() =>
                     newProject(
                       newName.trim() || (lang === 'ko' ? '무제 문서' : 'Untitled'),
                       newW,
                       newH,
                       newDpi,
                       newBgTransparent ? 'transparent' : newBg
-                    );
+                    )
                   }
-                }}
-              />
-            </label>
-            <label className="home-custom-field">
-              <span>{lang === 'ko' ? '너비' : 'W'}</span>
-              <NumberField id="input-home-new-w" value={newW} min={64} max={8000} suffix="px" width={78} onChange={setNewW} />
-            </label>
-            <label className="home-custom-field">
-              <span>{lang === 'ko' ? '높이' : 'H'}</span>
-              <NumberField id="input-home-new-h" value={newH} min={64} max={8000} suffix="px" width={78} onChange={setNewH} />
-            </label>
-            <label className="home-custom-field">
-              <span>DPI</span>
-              <NumberField id="input-home-new-dpi" value={newDpi} min={72} max={600} width={58} onChange={setNewDpi} />
-            </label>
-            <div className="home-custom-field">
-              <span>{lang === 'ko' ? '배경' : 'BG'}</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <input
-                  type="color"
-                  className="home-color-input"
-                  value={newBg}
-                  disabled={newBgTransparent}
-                  onChange={(e) => {
-                    setNewBg(e.target.value);
-                    setNewBgTransparent(false);
-                  }}
-                />
-                <button
-                  className={`chip ${newBgTransparent ? 'active' : ''}`}
-                  onClick={() => setNewBgTransparent((v) => !v)}
                 >
-                  {lang === 'ko' ? '투명' : 'Clear'}
+                  <Plus size={14} />
+                  {lang === 'ko' ? '새 캔버스' : 'Create'}
                 </button>
               </div>
-            </div>
-            <button
-              id="btn-home-create-canvas"
-              className="btn primary home-create-btn"
-              onClick={() =>
-                newProject(
-                  newName.trim() || (lang === 'ko' ? '무제 문서' : 'Untitled'),
-                  newW,
-                  newH,
-                  newDpi,
-                  newBgTransparent ? 'transparent' : newBg
-                )
-              }
-            >
-              <Plus size={14} />
-              {lang === 'ko' ? '새 캔버스' : 'Create'}
-            </button>
-          </div>
+            </>
+          )}
         </section>
 
         {/* My Canvases Section */}

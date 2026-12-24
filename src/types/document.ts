@@ -371,11 +371,18 @@ export interface GridConfig {
   opacity: number;
 }
 
+export interface CompositionGuides {
+  ruleOfThirds: boolean;
+  centerCross: boolean;
+  safeMargin: boolean;
+}
+
 export interface RulerConfig {
   symmetry: SymmetryRuler;
   perspective: PerspectiveRuler;
   grid: GridConfig;
   smartGuides: boolean;
+  guides?: CompositionGuides;
 }
 
 export interface OnionSkinConfig {
@@ -459,6 +466,11 @@ export function createDefaultRulers(width: number, height: number): RulerConfig 
       opacity: 0.18,
     },
     smartGuides: true,
+    guides: {
+      ruleOfThirds: false,
+      centerCross: false,
+      safeMargin: false,
+    },
   };
 }
 

@@ -106,6 +106,8 @@ export const ToolOptionsBar: React.FC = () => {
 
   const selectBrushPreset = useStudioStore((s) => s.selectBrushPreset);
   const updateBrushSettings = useStudioStore((s) => s.updateBrushSettings);
+  const toggleUniformBrush = useStudioStore((s) => s.toggleUniformBrush);
+  const customFonts = useStudioStore((s) => s.customFonts);
   const toggleTransparentColor = useStudioStore((s) => s.toggleTransparentColor);
   const setLiquifyMode = useStudioStore((s) => s.setLiquifyMode);
   const setLiquifyStrength = useStudioStore((s) => s.setLiquifyStrength);
@@ -328,6 +330,14 @@ export const ToolOptionsBar: React.FC = () => {
               </button>
             ))}
           </div>
+          <button
+            id="btn-brush-uniform"
+            className={`chip ${!brushSettings.pressureSize && !brushSettings.pressureOpacity ? 'active' : ''}`}
+            onClick={toggleUniformBrush}
+            title={lang === 'ko' ? '필압·속도·테이퍼 없이 일정한 굵기' : 'Constant stroke width'}
+          >
+            {lang === 'ko' ? '일정 굵기' : 'Uniform'}
+          </button>
           <button
             id="btn-straight-line"
             className={`chip ${straightLineBrush ? 'active' : ''}`}
@@ -805,12 +815,12 @@ export const ToolOptionsBar: React.FC = () => {
           <select
             id="select-opt-text-font"
             className="select"
-            style={{ maxWidth: 138 }}
+            style={{ maxWidth: 162 }}
             value={activeTextStyle.fontFamily}
             onChange={(e) => patchTextStyle({ fontFamily: e.target.value })}
           >
-            {CANVAS_FONTS.map((f) => (
-              <option key={f.id} value={f.stack}>
+            {[...CANVAS_FONTS, ...customFonts].map((f) => (
+              <option key={f.id} value={f.stack} style={{ fontFamily: f.stack }}>
                 {lang === 'ko' ? f.labelKo : f.labelEn}
               </option>
             ))}

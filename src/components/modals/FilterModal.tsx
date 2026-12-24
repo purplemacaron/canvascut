@@ -4,9 +4,15 @@ import { GRADIENT_MAP_PRESETS } from '../../data/colorPalettes';
 import {
   applyAdjustmentToImageData,
   applyChromaticAberration,
+  applyEdgeDetect,
+  applyFilmNoise,
   applyGaussianBlur,
+  applyHalftone,
   applyLineExtraction,
+  applyMosaic,
+  applyMotionBlur,
   applySharpen,
+  applyVignette,
   buildCurveLUT,
   computeHistogram,
 } from '../../engine/FilterEngine';
@@ -15,7 +21,18 @@ import { engine, useStudioStore } from '../../store/useStudioStore';
 import { isDrawableLayer, type AdjustmentData, type AdjustmentKind, type CurvePoints } from '../../types/document';
 import { NumberField } from '../NumberField';
 
-type FilterId = AdjustmentKind | 'blur' | 'sharpen' | 'chromatic' | 'line-extract';
+type FilterId =
+  | AdjustmentKind
+  | 'blur'
+  | 'sharpen'
+  | 'chromatic'
+  | 'line-extract'
+  | 'mosaic'
+  | 'halftone'
+  | 'noise'
+  | 'vignette'
+  | 'edge-detect'
+  | 'motion-blur';
 
 const DEFAULT_CURVES = (): CurvePoints => ({
   master: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
@@ -48,6 +65,17 @@ export const FilterModal: React.FC = () => {
   const [sharpenAmt, setSharpenAmt] = useState(0.6);
   const [chromaticPx, setChromaticPx] = useState(5);
   const [lineThreshold, setLineThreshold] = useState(215);
+  const [mosaicBlock, setMosaicBlock] = useState(12);
+  const [halftoneDot, setHalftoneDot] = useState(8);
+  const [halftoneAngle, setHalftoneAngle] = useState(45);
+  const [noiseAmt, setNoiseAmt] = useState(24);
+  const [noiseMono, setNoiseMono] = useState(true);
+  const [vignetteStrength, setVignetteStrength] = useState(0.55);
+  const [vignetteSoft, setVignetteSoft] = useState(0.65);
+  const [edgeStrength, setEdgeStrength] = useState(1.4);
+  const [edgeInvert, setEdgeInvert] = useState(true);
+  const [motionDist, setMotionDist] = useState(12);
+  const [motionAngle, setMotionAngle] = useState(0);
 
   const curveCanvasRef = useRef<HTMLCanvasElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -104,8 +132,45 @@ export const FilterModal: React.FC = () => {
       applyChromaticAberration(dst, chromaticPx);
     } else if (filterId === 'line-extract') {
       applyLineExtraction(dst, lineThreshold);
+    } else if (filterId === 'mosaic') {
+      applyMosaic(dst, mosaicBlock);
+    } else if (filterId === 'halftone') {
+      applyHalftone(dst, halftoneDot, halftoneAngle);
+    } else if (filterId === 'noise') {
+      applyFilmNoise(dst, noiseAmt, noiseMono);
+    } else if (filterId === 'vignette') {
+      applyVignette(dst, vignetteStrength, vignetteSoft);
+    } else if (filterId === 'edge-detect') {
+      applyEdgeDetect(dst, edgeStrength, edgeInvert);
+    } else if (filterId === 'motion-blur') {
+      applyMotionBlur(dst, motionDist, motionAngle);
     }
-  }, [basePreview, filterId, curves, hsl, levels, bc, balance, gradPresetId, posterizeLevels, blurRadius, sharpenAmt, chromaticPx, lineThreshold]);
+  }, [
+    basePreview,
+    filterId,
+    curves,
+    hsl,
+    levels,
+    bc,
+    balance,
+    gradPresetId,
+    posterizeLevels,
+    blurRadius,
+    sharpenAmt,
+    chromaticPx,
+    lineThreshold,
+    mosaicBlock,
+    halftoneDot,
+    halftoneAngle,
+    noiseAmt,
+    noiseMono,
+    vignetteStrength,
+    vignetteSoft,
+    edgeStrength,
+    edgeInvert,
+    motionDist,
+    motionAngle,
+  ]);
 
   // Draw Tone Curve UI + live histogram
   useEffect(() => {
@@ -253,6 +318,12 @@ export const FilterModal: React.FC = () => {
     else if (filterId === 'sharpen') applySharpen(canvas, sharpenAmt);
     else if (filterId === 'chromatic') applyChromaticAberration(canvas, chromaticPx);
     else if (filterId === 'line-extract') applyLineExtraction(canvas, lineThreshold);
+    else if (filterId === 'mosaic') applyMosaic(canvas, mosaicBlock);
+    else if (filterId === 'halftone') applyHalftone(canvas, halftoneDot, halftoneAngle);
+    else if (filterId === 'noise') applyFilmNoise(canvas, noiseAmt, noiseMono);
+    else if (filterId === 'vignette') applyVignette(canvas, vignetteStrength, vignetteSoft);
+    else if (filterId === 'edge-detect') applyEdgeDetect(canvas, edgeStrength, edgeInvert);
+    else if (filterId === 'motion-blur') applyMotionBlur(canvas, motionDist, motionAngle);
 
     const after = ctx.getImageData(0, 0, canvas.width, canvas.height);
     st.pushRasterHistory(`필터: ${filterId}`, key, { x: 0, y: 0, w: canvas.width, h: canvas.height }, before, after);
@@ -269,7 +340,7 @@ export const FilterModal: React.FC = () => {
 
   if (activeModal !== 'filter') return null;
 
-  const navItems: { id: FilterId; labelKey: string }[] = [
+  const navItems: { id: FilterId; labelKey?: string; labelKo?: string; labelEn?: string }[] = [
     { id: 'curves', labelKey: 'filterCurves' },
     { id: 'hsl', labelKey: 'filterHsl' },
     { id: 'levels', labelKey: 'filterLevels' },
@@ -282,13 +353,19 @@ export const FilterModal: React.FC = () => {
     { id: 'sharpen', labelKey: 'filterSharpen' },
     { id: 'chromatic', labelKey: 'filterChromatic' },
     { id: 'line-extract', labelKey: 'filterLineExtract' },
+    { id: 'mosaic', labelKo: '모자이크 (픽셀)', labelEn: 'Mosaic' },
+    { id: 'halftone', labelKo: '망점 (하프톤)', labelEn: 'Halftone' },
+    { id: 'noise', labelKo: '필름 노이즈', labelEn: 'Film Noise' },
+    { id: 'vignette', labelKo: '비네트', labelEn: 'Vignette' },
+    { id: 'edge-detect', labelKo: '윤곽선 추출 (Sobel)', labelEn: 'Edge Detect' },
+    { id: 'motion-blur', labelKo: '모션 블러', labelEn: 'Motion Blur' },
   ];
 
   const isAdjSupported = buildAdj() !== null;
 
   return (
     <div className="modal-backdrop" onClick={close}>
-      <div className="modal-card" id="filter-modal" style={{ width: 820 }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" id="filter-modal" style={{ width: 'min(840px, calc(100vw - 24px))' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>{t(lang, 'filters')}</h2>
           <button className="icon-btn sm" onClick={close}><X size={16} /></button>
@@ -299,10 +376,11 @@ export const FilterModal: React.FC = () => {
               {navItems.map((item) => (
                 <button
                   key={item.id}
+                  id={`filter-nav-${item.id}`}
                   className={`filter-nav-btn ${filterId === item.id ? 'active' : ''}`}
                   onClick={() => setFilterId(item.id)}
                 >
-                  {t(lang, item.labelKey)}
+                  {item.labelKey ? t(lang, item.labelKey) : lang === 'ko' ? item.labelKo : item.labelEn}
                 </button>
               ))}
             </nav>
@@ -467,6 +545,78 @@ export const FilterModal: React.FC = () => {
                     <div className="slider-row-head"><span>휘도 임계값</span><NumberField value={lineThreshold} min={60} max={255} compact width={46} onChange={setLineThreshold} /></div>
                     <input type="range" className="slider" min={60} max={255} value={lineThreshold} onChange={(e) => setLineThreshold(Number(e.target.value))} />
                   </div>
+                )}
+
+                {filterId === 'mosaic' && (
+                  <div className="slider-row">
+                    <div className="slider-row-head"><span>블록 크기</span><NumberField id="input-filter-mosaic" value={mosaicBlock} min={2} max={80} suffix="px" compact width={50} onChange={setMosaicBlock} /></div>
+                    <input type="range" className="slider" min={2} max={80} value={mosaicBlock} onChange={(e) => setMosaicBlock(Number(e.target.value))} />
+                  </div>
+                )}
+
+                {filterId === 'halftone' && (
+                  <>
+                    <div className="slider-row">
+                      <div className="slider-row-head"><span>망점 크기</span><NumberField id="input-filter-halftone-dot" value={halftoneDot} min={3} max={32} suffix="px" compact width={50} onChange={setHalftoneDot} /></div>
+                      <input type="range" className="slider" min={3} max={32} value={halftoneDot} onChange={(e) => setHalftoneDot(Number(e.target.value))} />
+                    </div>
+                    <div className="slider-row">
+                      <div className="slider-row-head"><span>각도</span><NumberField value={halftoneAngle} min={0} max={180} suffix="°" compact width={50} onChange={setHalftoneAngle} /></div>
+                      <input type="range" className="slider" min={0} max={180} value={halftoneAngle} onChange={(e) => setHalftoneAngle(Number(e.target.value))} />
+                    </div>
+                  </>
+                )}
+
+                {filterId === 'noise' && (
+                  <>
+                    <div className="slider-row">
+                      <div className="slider-row-head"><span>강도</span><NumberField id="input-filter-noise" value={noiseAmt} min={1} max={100} compact width={46} onChange={setNoiseAmt} /></div>
+                      <input type="range" className="slider" min={1} max={100} value={noiseAmt} onChange={(e) => setNoiseAmt(Number(e.target.value))} />
+                    </div>
+                    <div className="toggle-row">
+                      <span>흑백 그레인</span>
+                      <input type="checkbox" checked={noiseMono} onChange={(e) => setNoiseMono(e.target.checked)} />
+                    </div>
+                  </>
+                )}
+
+                {filterId === 'vignette' && (
+                  <>
+                    <div className="slider-row">
+                      <div className="slider-row-head"><span>어둡기</span><NumberField value={Math.round(vignetteStrength * 100)} min={5} max={100} suffix="%" compact width={50} onChange={(v) => setVignetteStrength(v / 100)} /></div>
+                      <input type="range" className="slider" min={0.05} max={1} step={0.05} value={vignetteStrength} onChange={(e) => setVignetteStrength(Number(e.target.value))} />
+                    </div>
+                    <div className="slider-row">
+                      <div className="slider-row-head"><span>부드러움</span><NumberField value={Math.round(vignetteSoft * 100)} min={10} max={100} suffix="%" compact width={50} onChange={(v) => setVignetteSoft(v / 100)} /></div>
+                      <input type="range" className="slider" min={0.1} max={1} step={0.05} value={vignetteSoft} onChange={(e) => setVignetteSoft(Number(e.target.value))} />
+                    </div>
+                  </>
+                )}
+
+                {filterId === 'edge-detect' && (
+                  <>
+                    <div className="slider-row">
+                      <div className="slider-row-head"><span>선 강도</span><NumberField value={edgeStrength} min={0.4} max={4} step={0.1} precision={1} compact width={48} onChange={setEdgeStrength} /></div>
+                      <input type="range" className="slider" min={0.4} max={4} step={0.1} value={edgeStrength} onChange={(e) => setEdgeStrength(Number(e.target.value))} />
+                    </div>
+                    <div className="toggle-row">
+                      <span>흰 배경 검정선</span>
+                      <input type="checkbox" checked={edgeInvert} onChange={(e) => setEdgeInvert(e.target.checked)} />
+                    </div>
+                  </>
+                )}
+
+                {filterId === 'motion-blur' && (
+                  <>
+                    <div className="slider-row">
+                      <div className="slider-row-head"><span>거리</span><NumberField id="input-filter-motion" value={motionDist} min={2} max={60} suffix="px" compact width={50} onChange={setMotionDist} /></div>
+                      <input type="range" className="slider" min={2} max={60} value={motionDist} onChange={(e) => setMotionDist(Number(e.target.value))} />
+                    </div>
+                    <div className="slider-row">
+                      <div className="slider-row-head"><span>방향 각도</span><NumberField value={motionAngle} min={-180} max={180} suffix="°" compact width={52} onChange={setMotionAngle} /></div>
+                      <input type="range" className="slider" min={-180} max={180} value={motionAngle} onChange={(e) => setMotionAngle(Number(e.target.value))} />
+                    </div>
+                  </>
                 )}
               </div>
             </div>

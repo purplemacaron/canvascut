@@ -21,6 +21,7 @@ export const ColorPanel: React.FC = () => {
   const setActivePaletteId = useStudioStore((s) => s.setActivePaletteId);
 
   const [harmonyMode, setHarmonyMode] = useState<'complementary' | 'analogous' | 'triadic' | 'split'>('analogous');
+  const [sliderMode, setSliderMode] = useState<'rgb' | 'hsb'>('rgb');
   const [hexDraft, setHexDraft] = useState(primaryColor);
   const wheelRef = useRef<HTMLCanvasElement>(null);
   const dragMode = useRef<'none' | 'hue' | 'sv'>('none');
@@ -182,7 +183,26 @@ export const ColorPanel: React.FC = () => {
         />
       </div>
 
-      {/* HEX & RGB sliders */}
+      {/* 7-step Shade / Tint Ramp */}
+      <div className="color-ramp-row" id="color-ramp-row">
+        {[0, 1, 2, 3, 4, 5, 6].map((i) => {
+          const factor = (i - 3) / 3; // -1 dark .. 0 base .. +1 light
+          const nv = factor < 0 ? Math.max(0.08, val * (1 + factor * 0.72)) : Math.min(1, val + (1 - val) * factor * 0.8);
+          const ns = factor > 0 ? Math.max(0.04, sat * (1 - factor * 0.7)) : Math.min(1, sat + (1 - sat) * Math.abs(factor) * 0.15);
+          const col = hsvToHex(hue, ns, nv);
+          return (
+            <button
+              key={i}
+              className={`color-ramp-swatch ${i === 3 ? 'current' : ''}`}
+              style={{ background: col }}
+              title={col.toUpperCase()}
+              onClick={() => setPrimaryColor(col)}
+            />
+          );
+        })}
+      </div>
+
+      {/* HEX & RGB/HSB sliders */}
       <div className="panel-section">
         <div className="prop-grid-2">
           <label className="prop-field">
@@ -217,37 +237,77 @@ export const ColorPanel: React.FC = () => {
             />
           </label>
           <div className="prop-field">
-            <span>RGB</span>
-            <div
-              className="input mono"
-              style={{ display: 'flex', alignItems: 'center', fontSize: 10.5, whiteSpace: 'nowrap', overflow: 'hidden' }}
-            >
-              {r}, {g}, {b}
+            <span>{lang === 'ko' ? '모드' : 'Mode'}</span>
+            <div className="segmented" style={{ width: '100%' }}>
+              <button
+                id="btn-color-mode-rgb"
+                className={`seg-btn ${sliderMode === 'rgb' ? 'active' : ''}`}
+                style={{ flex: 1, padding: 0 }}
+                onClick={() => setSliderMode('rgb')}
+              >
+                RGB
+              </button>
+              <button
+                id="btn-color-mode-hsb"
+                className={`seg-btn ${sliderMode === 'hsb' ? 'active' : ''}`}
+                style={{ flex: 1, padding: 0 }}
+                onClick={() => setSliderMode('hsb')}
+              >
+                HSB
+              </button>
             </div>
           </div>
         </div>
 
-        <div className="slider-row">
-          <div className="slider-row-head">
-            <span>R</span>
-            <NumberField id="input-color-r" value={r} min={0} max={255} compact width={46} onChange={(v) => setPrimaryColor(rgbToHex(v, g, b))} />
-          </div>
-          <input type="range" className="slider" min={0} max={255} value={r} onChange={(e) => setPrimaryColor(rgbToHex(Number(e.target.value), g, b))} />
-        </div>
-        <div className="slider-row">
-          <div className="slider-row-head">
-            <span>G</span>
-            <NumberField id="input-color-g" value={g} min={0} max={255} compact width={46} onChange={(v) => setPrimaryColor(rgbToHex(r, v, b))} />
-          </div>
-          <input type="range" className="slider" min={0} max={255} value={g} onChange={(e) => setPrimaryColor(rgbToHex(r, Number(e.target.value), b))} />
-        </div>
-        <div className="slider-row">
-          <div className="slider-row-head">
-            <span>B</span>
-            <NumberField id="input-color-b" value={b} min={0} max={255} compact width={46} onChange={(v) => setPrimaryColor(rgbToHex(r, g, v))} />
-          </div>
-          <input type="range" className="slider" min={0} max={255} value={b} onChange={(e) => setPrimaryColor(rgbToHex(r, g, Number(e.target.value)))} />
-        </div>
+        {sliderMode === 'rgb' ? (
+          <>
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>R</span>
+                <NumberField id="input-color-r" value={r} min={0} max={255} compact width={46} onChange={(v) => setPrimaryColor(rgbToHex(v, g, b))} />
+              </div>
+              <input type="range" className="slider" min={0} max={255} value={r} onChange={(e) => setPrimaryColor(rgbToHex(Number(e.target.value), g, b))} />
+            </div>
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>G</span>
+                <NumberField id="input-color-g" value={g} min={0} max={255} compact width={46} onChange={(v) => setPrimaryColor(rgbToHex(r, v, b))} />
+              </div>
+              <input type="range" className="slider" min={0} max={255} value={g} onChange={(e) => setPrimaryColor(rgbToHex(r, Number(e.target.value), b))} />
+            </div>
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>B</span>
+                <NumberField id="input-color-b" value={b} min={0} max={255} compact width={46} onChange={(v) => setPrimaryColor(rgbToHex(r, g, v))} />
+              </div>
+              <input type="range" className="slider" min={0} max={255} value={b} onChange={(e) => setPrimaryColor(rgbToHex(r, g, Number(e.target.value)))} />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>H</span>
+                <NumberField id="input-color-h" value={Math.round(hue)} min={0} max={360} suffix="°" compact width={50} onChange={(v) => setPrimaryColor(hsvToHex(v, sat, val))} />
+              </div>
+              <input type="range" className="slider" min={0} max={360} value={Math.round(hue)} onChange={(e) => setPrimaryColor(hsvToHex(Number(e.target.value), sat, val))} />
+            </div>
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>S</span>
+                <NumberField id="input-color-s" value={Math.round(sat * 100)} min={0} max={100} suffix="%" compact width={50} onChange={(v) => setPrimaryColor(hsvToHex(hue, v / 100, val))} />
+              </div>
+              <input type="range" className="slider" min={0} max={100} value={Math.round(sat * 100)} onChange={(e) => setPrimaryColor(hsvToHex(hue, Number(e.target.value) / 100, val))} />
+            </div>
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>B</span>
+                <NumberField id="input-color-v" value={Math.round(val * 100)} min={0} max={100} suffix="%" compact width={50} onChange={(v) => setPrimaryColor(hsvToHex(hue, sat, v / 100))} />
+              </div>
+              <input type="range" className="slider" min={0} max={100} value={Math.round(val * 100)} onChange={(e) => setPrimaryColor(hsvToHex(hue, sat, Number(e.target.value) / 100))} />
+            </div>
+          </>
+        )}
       </div>
 
       <div className="divider-h" />

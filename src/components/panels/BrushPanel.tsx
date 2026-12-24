@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { BRUSH_PRESETS } from '../../data/brushPresets';
 import { renderBrushPreviewStrip } from '../../engine/BrushEngine';
 import { t } from '../../i18n/translations';
@@ -28,9 +28,12 @@ export const BrushPanel: React.FC = () => {
   const brushSettings = useStudioStore((s) => s.brushSettings);
   const selectBrushPreset = useStudioStore((s) => s.selectBrushPreset);
   const updateBrushSettings = useStudioStore((s) => s.updateBrushSettings);
+  const toggleUniformBrush = useStudioStore((s) => s.toggleUniformBrush);
 
   const [category, setCategory] = useState<BrushCategory>('all');
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const previewColor = theme === 'dark' ? '#e8ecf2' : '#141923';
+  const isUniform = !brushSettings.pressureSize && !brushSettings.pressureOpacity;
 
   const categories: { id: BrushCategory; labelKey: string }[] = [
     { id: 'all', labelKey: 'catAll' },
@@ -92,6 +95,29 @@ export const BrushPanel: React.FC = () => {
           </button>
         </div>
 
+        <div className="prop-grid-3">
+          <button
+            id="btn-panel-brush-uniform"
+            className={`chip ${isUniform ? 'active' : ''}`}
+            onClick={toggleUniformBrush}
+            title={lang === 'ko' ? '필압·속도·테이퍼 없이 일정한 굵기로 그리기' : 'Draw with constant width'}
+          >
+            {lang === 'ko' ? '일정 굵기' : 'Uniform'}
+          </button>
+          <button
+            className={`chip ${brushSettings.pressureSize ? 'active' : ''}`}
+            onClick={() => updateBrushSettings({ pressureSize: !brushSettings.pressureSize })}
+          >
+            {t(lang, 'pressureSize')}
+          </button>
+          <button
+            className={`chip ${brushSettings.pressureOpacity ? 'active' : ''}`}
+            onClick={() => updateBrushSettings({ pressureOpacity: !brushSettings.pressureOpacity })}
+          >
+            {t(lang, 'pressureOpacity')}
+          </button>
+        </div>
+
         <div className="slider-row">
           <div className="slider-row-head">
             <span>{t(lang, 'size')}</span>
@@ -126,14 +152,6 @@ export const BrushPanel: React.FC = () => {
 
         <div className="slider-row">
           <div className="slider-row-head">
-            <span>{t(lang, 'spacing')}</span>
-            <NumberField value={Math.round(brushSettings.spacing * 100)} min={4} max={120} suffix="%" compact width={54} onChange={(v) => updateBrushSettings({ spacing: v / 100 })} />
-          </div>
-          <input type="range" className="slider" min={0.04} max={1.2} step={0.01} value={brushSettings.spacing} onChange={(e) => updateBrushSettings({ spacing: Number(e.target.value) })} />
-        </div>
-
-        <div className="slider-row">
-          <div className="slider-row-head">
             <span>{t(lang, 'stabilization')}</span>
             <NumberField value={brushSettings.stabilization} min={0} max={10} step={1} compact width={44} onChange={(v) => updateBrushSettings({ stabilization: v })} />
           </div>
@@ -147,63 +165,6 @@ export const BrushPanel: React.FC = () => {
           </div>
           <input type="range" className="slider" min={0} max={1} step={0.05} value={brushSettings.taper} onChange={(e) => updateBrushSettings({ taper: Number(e.target.value) })} />
         </div>
-
-        <div className="slider-row">
-          <div className="slider-row-head">
-            <span>{lang === 'ko' ? '펜촉 각도' : 'Nib Angle'}</span>
-            <NumberField id="input-brush-angle" value={brushSettings.angle} min={-180} max={180} suffix="°" compact width={56} onChange={(v) => updateBrushSettings({ angle: v })} />
-          </div>
-          <input type="range" className="slider" min={-180} max={180} step={1} value={brushSettings.angle} onChange={(e) => updateBrushSettings({ angle: Number(e.target.value) })} />
-        </div>
-
-        <div className="slider-row">
-          <div className="slider-row-head">
-            <span>{lang === 'ko' ? '펜촉 비율' : 'Nib Ratio'}</span>
-            <NumberField id="input-brush-ratio" value={Math.round(brushSettings.aspectRatio * 100)} min={12} max={100} suffix="%" compact width={52} onChange={(v) => updateBrushSettings({ aspectRatio: v / 100 })} />
-          </div>
-          <input type="range" className="slider" min={0.12} max={1} step={0.01} value={brushSettings.aspectRatio} onChange={(e) => updateBrushSettings({ aspectRatio: Number(e.target.value) })} />
-        </div>
-
-        <div className="slider-row">
-          <div className="slider-row-head">
-            <span>{t(lang, 'wetness')}</span>
-            <NumberField value={Math.round(brushSettings.wetness * 100)} min={0} max={100} suffix="%" compact width={52} onChange={(v) => updateBrushSettings({ wetness: v / 100 })} />
-          </div>
-          <input type="range" className="slider" min={0} max={1} step={0.05} value={brushSettings.wetness} onChange={(e) => updateBrushSettings({ wetness: Number(e.target.value) })} />
-        </div>
-
-        <div className="slider-row">
-          <div className="slider-row-head">
-            <span>{lang === 'ko' ? '혼색' : 'Color Mix'}</span>
-            <NumberField id="input-brush-mix" value={Math.round(brushSettings.mix * 100)} min={0} max={100} suffix="%" compact width={52} onChange={(v) => updateBrushSettings({ mix: v / 100 })} />
-          </div>
-          <input type="range" className="slider" min={0} max={1} step={0.05} value={brushSettings.mix} onChange={(e) => updateBrushSettings({ mix: Number(e.target.value) })} />
-        </div>
-
-        <div className="slider-row">
-          <div className="slider-row-head">
-            <span>{t(lang, 'scatter')}</span>
-            <NumberField value={Math.round(brushSettings.scatter * 100)} min={0} max={100} suffix="%" compact width={52} onChange={(v) => updateBrushSettings({ scatter: v / 100 })} />
-          </div>
-          <input type="range" className="slider" min={0} max={1} step={0.05} value={brushSettings.scatter} onChange={(e) => updateBrushSettings({ scatter: Number(e.target.value) })} />
-        </div>
-
-        <label className="prop-field">
-          <span>{lang === 'ko' ? '텍스처' : 'Texture'}</span>
-          <select
-            id="select-brush-texture"
-            className="select"
-            value={brushSettings.texture}
-            onChange={(e) => updateBrushSettings({ texture: e.target.value as BrushTextureKind })}
-          >
-            <option value="none">{lang === 'ko' ? '없음' : 'None'}</option>
-            <option value="paper">{lang === 'ko' ? '종이 (Paper)' : 'Paper'}</option>
-            <option value="charcoal">{lang === 'ko' ? '목탄 (Charcoal)' : 'Charcoal'}</option>
-            <option value="chalk">{lang === 'ko' ? '분필 (Chalk)' : 'Chalk'}</option>
-            <option value="speckle">{lang === 'ko' ? '입자 (Speckle)' : 'Speckle'}</option>
-            <option value="pixel">{lang === 'ko' ? '픽셀 (Pixel)' : 'Pixel'}</option>
-          </select>
-        </label>
 
         <div className="slider-row" style={{ marginTop: 2 }}>
           <div className="slider-row-head"><span>{t(lang, 'antiAliasing')}</span></div>
@@ -220,26 +181,91 @@ export const BrushPanel: React.FC = () => {
           </div>
         </div>
 
-        <div className="prop-grid-3" style={{ marginTop: 4 }}>
-          <button
-            className={`chip ${brushSettings.pressureSize ? 'active' : ''}`}
-            onClick={() => updateBrushSettings({ pressureSize: !brushSettings.pressureSize })}
-          >
-            {t(lang, 'pressureSize')}
-          </button>
-          <button
-            className={`chip ${brushSettings.pressureOpacity ? 'active' : ''}`}
-            onClick={() => updateBrushSettings({ pressureOpacity: !brushSettings.pressureOpacity })}
-          >
-            {t(lang, 'pressureOpacity')}
-          </button>
-          <button
-            className={`chip ${brushSettings.pixelMode ? 'active' : ''}`}
-            onClick={() => updateBrushSettings({ pixelMode: !brushSettings.pixelMode })}
-          >
-            {t(lang, 'pixelMode')}
-          </button>
-        </div>
+        <button
+          id="btn-brush-advanced"
+          className="brush-adv-toggle"
+          onClick={() => setShowAdvanced((v) => !v)}
+          aria-expanded={showAdvanced}
+        >
+          {showAdvanced ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          <span>{lang === 'ko' ? '고급 펜촉 설정' : 'Advanced Nib Settings'}</span>
+        </button>
+
+        {showAdvanced && (
+          <div className="brush-adv-body">
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>{t(lang, 'spacing')}</span>
+                <NumberField value={Math.round(brushSettings.spacing * 100)} min={4} max={120} suffix="%" compact width={54} onChange={(v) => updateBrushSettings({ spacing: v / 100 })} />
+              </div>
+              <input type="range" className="slider" min={0.04} max={1.2} step={0.01} value={brushSettings.spacing} onChange={(e) => updateBrushSettings({ spacing: Number(e.target.value) })} />
+            </div>
+
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>{lang === 'ko' ? '펜촉 각도' : 'Nib Angle'}</span>
+                <NumberField id="input-brush-angle" value={brushSettings.angle} min={-180} max={180} suffix="°" compact width={56} onChange={(v) => updateBrushSettings({ angle: v })} />
+              </div>
+              <input type="range" className="slider" min={-180} max={180} step={1} value={brushSettings.angle} onChange={(e) => updateBrushSettings({ angle: Number(e.target.value) })} />
+            </div>
+
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>{lang === 'ko' ? '펜촉 비율' : 'Nib Ratio'}</span>
+                <NumberField id="input-brush-ratio" value={Math.round(brushSettings.aspectRatio * 100)} min={12} max={100} suffix="%" compact width={52} onChange={(v) => updateBrushSettings({ aspectRatio: v / 100 })} />
+              </div>
+              <input type="range" className="slider" min={0.12} max={1} step={0.01} value={brushSettings.aspectRatio} onChange={(e) => updateBrushSettings({ aspectRatio: Number(e.target.value) })} />
+            </div>
+
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>{t(lang, 'wetness')}</span>
+                <NumberField value={Math.round(brushSettings.wetness * 100)} min={0} max={100} suffix="%" compact width={52} onChange={(v) => updateBrushSettings({ wetness: v / 100 })} />
+              </div>
+              <input type="range" className="slider" min={0} max={1} step={0.05} value={brushSettings.wetness} onChange={(e) => updateBrushSettings({ wetness: Number(e.target.value) })} />
+            </div>
+
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>{lang === 'ko' ? '혼색' : 'Color Mix'}</span>
+                <NumberField id="input-brush-mix" value={Math.round(brushSettings.mix * 100)} min={0} max={100} suffix="%" compact width={52} onChange={(v) => updateBrushSettings({ mix: v / 100 })} />
+              </div>
+              <input type="range" className="slider" min={0} max={1} step={0.05} value={brushSettings.mix} onChange={(e) => updateBrushSettings({ mix: Number(e.target.value) })} />
+            </div>
+
+            <div className="slider-row">
+              <div className="slider-row-head">
+                <span>{t(lang, 'scatter')}</span>
+                <NumberField value={Math.round(brushSettings.scatter * 100)} min={0} max={100} suffix="%" compact width={52} onChange={(v) => updateBrushSettings({ scatter: v / 100 })} />
+              </div>
+              <input type="range" className="slider" min={0} max={1} step={0.05} value={brushSettings.scatter} onChange={(e) => updateBrushSettings({ scatter: Number(e.target.value) })} />
+            </div>
+
+            <label className="prop-field">
+              <span>{lang === 'ko' ? '텍스처' : 'Texture'}</span>
+              <select
+                id="select-brush-texture"
+                className="select"
+                value={brushSettings.texture}
+                onChange={(e) => updateBrushSettings({ texture: e.target.value as BrushTextureKind })}
+              >
+                <option value="none">{lang === 'ko' ? '없음' : 'None'}</option>
+                <option value="paper">{lang === 'ko' ? '종이 (Paper)' : 'Paper'}</option>
+                <option value="charcoal">{lang === 'ko' ? '목탄 (Charcoal)' : 'Charcoal'}</option>
+                <option value="chalk">{lang === 'ko' ? '분필 (Chalk)' : 'Chalk'}</option>
+                <option value="speckle">{lang === 'ko' ? '입자 (Speckle)' : 'Speckle'}</option>
+                <option value="pixel">{lang === 'ko' ? '픽셀 (Pixel)' : 'Pixel'}</option>
+              </select>
+            </label>
+
+            <button
+              className={`chip ${brushSettings.pixelMode ? 'active' : ''}`}
+              onClick={() => updateBrushSettings({ pixelMode: !brushSettings.pixelMode })}
+            >
+              {t(lang, 'pixelMode')}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
